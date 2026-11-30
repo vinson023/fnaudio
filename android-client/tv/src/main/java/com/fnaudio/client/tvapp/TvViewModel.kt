@@ -24,6 +24,9 @@ import java.util.Locale
  *
  * 页面只读它、只调用它暴露的动作；网络与播放器都活在 IO 线程，回到主线程后才写
  * Compose 状态，避免后台线程改 Snapshot 状态。
+ *
+ * 浏览侧只有一份状态（`browse*`）：左侧抽屉的每一项都是「把一个 view 拉进这份状态」，
+ * 所以新增入口只需要在 [openBrowse] 里加一个分支，不必每加一项就多一个页面。
  */
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
@@ -34,11 +37,26 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     var busy by mutableStateOf(false); private set
     var status by mutableStateOf(""); private set
 
+    // 首页三段：最近、专辑、歌手。
     var albums by mutableStateOf<List<TvApi.Group>>(emptyList()); private set
     var artists by mutableStateOf<List<TvApi.Group>>(emptyList()); private set
     var recent by mutableStateOf<List<TvApi.Track>>(emptyList()); private set
     var allTracks by mutableStateOf<List<TvApi.Track>>(emptyList()); private set
 
+    // 浏览页：同一时刻只有一种内容非空，由 drawer 的 key 决定拉了哪一种。
+    var browseKey by mutableStateOf("all"); private set
+    var browseTitle by mutableStateOf("全部音乐"); private set
+    var browseSubtitle by mutableStateOf(""); private set
+    var browseTracks by mutableStateOf<List<TvApi.Track>>(emptyList()); private set
+    var browseGroups by mutableStateOf<List<TvApi.Group>>(emptyList()); private set
+    var browseFolders by mutableStateOf<List<TvApi.Folder>>(emptyList()); private set
+    var browsePlaylists by mutableStateOf<List<TvApi.Playlist>>(emptyList()); private set
+    var browseLoading by mutableStateOf(false); private set
+    var browseError by mutableStateOf(""); private set
+    var folderRoot by mutableStateOf(""); private set
+    var folderPath by mutableStateOf(""); private set
+
+    // 详情页（专辑 / 歌手 / 作曲者 / 类型 / 播放列表）。
     var detailTitle by mutableStateOf(""); private set
     var detailSubtitle by mutableStateOf(""); private set
     var detailTracks by mutableStateOf<List<TvApi.Track>>(emptyList()); private set
@@ -54,20 +72,35 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     var positionMs by mutableStateOf(0L); private set
     var durationMs by mutableStateOf(0L); private set
 
+    /** 播放失败的一句话说明；成功起播或用户切歌后清空。 */
+    var playbackError by mutableStateOf(""); private set
+
     var lyricsText by mutableStateOf(""); private set
     var lyricsLines by mutableStateOf<List<LyricLine>>(emptyList()); private set
     var lyricsState by mutableStateOf(LyricState.IDLE); private set
+    /** 用户最后一次手动滚动的时刻：之后一段时间不再自动跟随，避免抢遥控器。 */
+    var lyricsManualAt by mutableStateOf(0L); private set
+
+    // 设置页读到的服务端事实。
+    var libraryStatus by mutableStateOf<TvApi.LibraryStatus?>(null); private set
+    var runtime by mutableStateOf<TvApi.Runtime?>(null); private set
+    var serverVersion by mutableStateOf(""); private set
+    var diagnosticsLoading by mutableStateOf(false); private set
 
     private var api: TvApi? = null
     private var player: TvPlayer? = null
     private var lyricsTrackId: String? = null
+    // 这两个必须是 Compose 状态：左侧抽屉直接渲染播放列表，用普通字段时数据到了
+    // 也不会重组，菜单上就永远看不到自建列表。
+    private var favorites by mutableStateOf<List<String>>(emptyList())
+    private var playlists by mutableStateOf<List<TvApi.Playlist>>(emptyList())
 
     enum class LyricState { IDLE, LOADING, READY, PENDING, EMPTY, FAILED }
 
     data class LyricLine(val timeMs: Long, val text: String)
 
     val hasProfile: Boolean get() = profile != null
-    val lyricsAvailable: Boolean get() = lyricsLines.isNotEmpty()
+    val clientVersion: String get() = BuildConfig.VERSION_NAME
 
     init {
         val active = store.active()
@@ -94,6 +127,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             queue = player?.queue() ?: emptyList()
             positionMs = 0
             durationMs = track?.durationMs ?: 0
+            playbackError = ""
             track?.let { loadLyrics(it) }
         }
 
@@ -108,6 +142,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
         override fun onQueueChanged() {
             queue = player?.queue() ?: emptyList()
+        }
+
+        override fun onPlaybackError(track: TvApi.Track?, message: String) {
+            // 空串是播放器在说「这一首起来了」，不是错误。
+            playbackError = message
         }
     }
 
@@ -177,9 +216,18 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         artists = emptyList()
         recent = emptyList()
         allTracks = emptyList()
+        browseTracks = emptyList()
+        browseGroups = emptyList()
+        browseFolders = emptyList()
+        browsePlaylists = emptyList()
         nowPlaying = null
         queue = emptyList()
         lyricsLines = emptyList()
+        favorites = emptyList()
+        playlists = emptyList()
+        libraryStatus = null
+        runtime = null
+        serverVersion = ""
     }
 
     // --------------------------------------------------------------- library
@@ -201,6 +249,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             artists = loaded.artists
             recent = loaded.recent
             allTracks = loaded.tracks
+            loadUserState()
         } catch (error: Exception) {
             status = error.message ?: "读取曲库失败"
         } finally {
@@ -215,36 +264,240 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         val tracks: List<TvApi.Track>,
     )
 
-    fun openAlbum(album: TVAlbumRef) {
+    private suspend fun loadUserState() {
         val api = api ?: return
-        detailTitle = album.name
-        detailSubtitle = album.subtitle
-        detailTracks = emptyList()
-        detailLoading = true
-        viewModelScope.launch {
-            try {
-                val rows = withContext(Dispatchers.IO) { api.albumTracks(album.name, 500) }
-                detailTracks = rows
-            } catch (error: Exception) {
-                status = error.message ?: "读取专辑失败"
-            } finally {
-                detailLoading = false
+        runCatching {
+            val state = withContext(Dispatchers.IO) { api.userState() }
+            favorites = state.favoriteIds
+            playlists = state.playlists
+        }
+    }
+
+    /** 抽屉里「播放列表」段的自建列表，供 UI 直接渲染。 */
+    fun userPlaylists(): List<TvApi.Playlist> = playlists
+
+    /**
+     * 把一个左侧入口拉进浏览状态。
+     *
+     * 这些 key 与页面侧边栏一一对应：全部音乐、DSD 音乐、文件夹、专辑、歌手、
+     * 作曲者、类型、随机 100 首、最近添加、收藏歌曲、当前队列、以及每个自建
+     * 播放列表（`playlist:<id>`）。判据都来自服务端，客户端不自己筛。
+     */
+    fun openBrowse(key: String) {
+        val api = api ?: return
+        browseKey = key
+        browseError = ""
+        browseTracks = emptyList()
+        browseGroups = emptyList()
+        browseFolders = emptyList()
+        browsePlaylists = emptyList()
+        folderRoot = ""
+        folderPath = ""
+        browseLoading = true
+        when {
+            key == "queue" -> {
+                browseTitle = "当前队列"
+                browseSubtitle = "${queue.size} 首"
+                browseTracks = queue
+                browseLoading = false
+            }
+            key == "playlists" -> {
+                browseTitle = "播放列表"
+                browseSubtitle = "${playlists.size} 个"
+                browsePlaylists = playlists
+                browseLoading = false
+            }
+            key.startsWith("playlist:") -> {
+                val id = key.removePrefix("playlist:")
+                val playlist = playlists.firstOrNull { it.id == id }
+                browseTitle = playlist?.name ?: "播放列表"
+                browseLoading = false
+                if (playlist == null) {
+                    browseError = "这个播放列表已不在账号里"
+                    return
+                }
+                viewModelScope.launch {
+                    try {
+                        val rows = withContext(Dispatchers.IO) { api.tracksByIds(playlist.trackIds) }
+                        browseTracks = rows
+                        browseSubtitle = "${rows.size} 首"
+                    } catch (error: Exception) {
+                        browseError = error.message ?: "读取播放列表失败"
+                    } finally {
+                        browseLoading = false
+                    }
+                }
+            }
+            key == "favorites" -> {
+                browseTitle = "收藏歌曲"
+                loadFavorites(api)
+            }
+            key == "folders" -> {
+                browseTitle = "文件夹"
+                loadRoots(api)
+            }
+            key == "albums" || key == "artists" || key == "composers" || key == "genres" -> {
+                browseTitle = when (key) {
+                    "albums" -> "专辑"
+                    "artists" -> "歌手"
+                    "composers" -> "作曲者"
+                    else -> "类型"
+                }
+                viewModelScope.launch {
+                    try {
+                        val groups = withContext(Dispatchers.IO) {
+                            when (key) {
+                                "albums" -> api.albums(500)
+                                "artists" -> api.artists(500)
+                                "composers" -> api.groupsByView("composers", 500)
+                                else -> api.groupsByView("genres", 500)
+                            }
+                        }
+                        browseGroups = groups
+                        browseSubtitle = "${groups.size} 个"
+                    } catch (error: Exception) {
+                        browseError = error.message ?: "读取失败"
+                    } finally {
+                        browseLoading = false
+                    }
+                }
+            }
+            else -> {
+                browseTitle = when (key) {
+                    "all" -> "全部音乐"
+                    "dsd" -> "DSD 音乐"
+                    "recent" -> "最近添加"
+                    "random100" -> "随机 100 首"
+                    else -> key
+                }
+                viewModelScope.launch {
+                    try {
+                        val rows = withContext(Dispatchers.IO) {
+                            when (key) {
+                                "all" -> api.allTracks(500)
+                                "dsd" -> api.tracksByView("dsd", 500)
+                                "recent" -> api.recentTracks(200)
+                                "random100" -> api.tracksByView("random100", 100)
+                                else -> api.allTracks(500)
+                            }
+                        }
+                        browseTracks = rows
+                        browseSubtitle = "${rows.size} 首"
+                    } catch (error: Exception) {
+                        browseError = error.message ?: "读取失败"
+                    } finally {
+                        browseLoading = false
+                    }
+                }
             }
         }
     }
 
-    fun openArtist(artist: TVArtistRef) {
+    private fun loadFavorites(api: TvApi) {
+        viewModelScope.launch {
+            try {
+                if (favorites.isEmpty()) loadUserState()
+                val rows = withContext(Dispatchers.IO) { api.tracksByIds(favorites) }
+                browseTracks = rows
+                browseSubtitle = "${rows.size} 首"
+            } catch (error: Exception) {
+                browseError = error.message ?: "读取收藏失败"
+            } finally {
+                browseLoading = false
+            }
+        }
+    }
+
+    private fun loadRoots(api: TvApi) {
+        viewModelScope.launch {
+            try {
+                val roots = withContext(Dispatchers.IO) { api.folderRoots() }
+                browseFolders = roots
+                browseSubtitle = "${roots.size} 个音乐目录"
+            } catch (error: Exception) {
+                browseError = error.message ?: "读取目录失败"
+            } finally {
+                browseLoading = false
+            }
+        }
+    }
+
+    /** 进入某个目录：同时列出它的子目录与本级曲目。 */
+    fun openFolder(root: String, parent: String) {
         val api = api ?: return
-        detailTitle = artist.name
-        detailSubtitle = artist.subtitle
+        folderRoot = root
+        folderPath = parent
+        browseKey = "folders"
+        browseTitle = parent.substringAfterLast('/').ifEmpty {
+            parent.substringAfterLast('\\').ifEmpty { "文件夹" }
+        }
+        browseSubtitle = parent.ifEmpty { root }
+        browseTracks = emptyList()
+        browseFolders = emptyList()
+        browseError = ""
+        browseLoading = true
+        viewModelScope.launch {
+            try {
+                val pair = withContext(Dispatchers.IO) {
+                    api.folders(root, parent, 300) to api.folderTracks(root, parent, 500)
+                }
+                browseFolders = pair.first
+                browseTracks = pair.second
+                browseSubtitle = "${pair.first.size} 个目录 · ${pair.second.size} 首"
+            } catch (error: Exception) {
+                browseError = error.message ?: "读取目录失败"
+            } finally {
+                browseLoading = false
+            }
+        }
+    }
+
+    /** 上级目录；已在顶层时返回 false，由调用方决定是否退出页面。 */
+    fun goUpFolder(): Boolean {
+        if (browseKey != "folders" || folderPath.isEmpty()) return false
+        val parent = folderPath.substringBeforeLast('/', "").let {
+            if (it == folderPath) "" else it
+        }
+        val root = folderRoot
+        if (parent.isEmpty() && root.isNotEmpty() && folderPath == root) {
+            // 回到根列表
+            openBrowse("folders")
+            return true
+        }
+        openFolder(root, parent)
+        return true
+    }
+
+    /** 专辑 / 歌手 / 作曲者 / 类型 的二级列表。 */
+    fun openAlbum(album: TVAlbumRef) {
+        loadDetail(album.name, album.subtitle) { api ->
+            api.albumTracks(album.name, 500)
+        }
+    }
+
+    fun openArtist(artist: TVArtistRef) {
+        loadDetail(artist.name, artist.subtitle) { api ->
+            api.artistTracks(artist.name, 500)
+        }
+    }
+
+    fun openCreator(view: String, name: String, subtitle: String) {
+        loadDetail(name, subtitle) { api ->
+            api.creatorTracks(view, name, 500)
+        }
+    }
+
+    private fun loadDetail(title: String, subtitle: String, fetch: (TvApi) -> List<TvApi.Track>) {
+        val api = api ?: return
+        detailTitle = title
+        detailSubtitle = subtitle
         detailTracks = emptyList()
         detailLoading = true
         viewModelScope.launch {
             try {
-                val rows = withContext(Dispatchers.IO) { api.artistTracks(artist.name, 500) }
-                detailTracks = rows
+                detailTracks = withContext(Dispatchers.IO) { fetch(api) }
             } catch (error: Exception) {
-                status = error.message ?: "读取艺术家失败"
+                status = error.message ?: "读取失败"
             } finally {
                 detailLoading = false
             }
@@ -272,13 +525,66 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // --------------------------------------------------------------- settings
+
+    fun loadDiagnostics() {
+        val api = api ?: return
+        if (diagnosticsLoading) return
+        diagnosticsLoading = true
+        viewModelScope.launch {
+            try {
+                val loaded = withContext(Dispatchers.IO) {
+                    Diagnostics(
+                        status = runCatching { api.libraryStatus(false) }.getOrNull(),
+                        runtime = runCatching { api.runtime() }.getOrNull(),
+                        version = runCatching { api.serverVersion() }.getOrDefault(""),
+                    )
+                }
+                libraryStatus = loaded.status
+                runtime = loaded.runtime
+                serverVersion = loaded.version
+            } finally {
+                diagnosticsLoading = false
+            }
+        }
+    }
+
+    private data class Diagnostics(
+        val status: TvApi.LibraryStatus?,
+        val runtime: TvApi.Runtime?,
+        val version: String,
+    )
+
+    /** 重新扫描：先让服务端跑一轮，再把首页与浏览页的数据重新拉一遍。 */
+    fun rescanLibrary() {
+        val api = api ?: return
+        if (diagnosticsLoading) return
+        diagnosticsLoading = true
+        viewModelScope.launch {
+            try {
+                libraryStatus = withContext(Dispatchers.IO) { api.libraryStatus(true) }
+                runtime = withContext(Dispatchers.IO) { runCatching { api.runtime() }.getOrNull() }
+                serverVersion = withContext(Dispatchers.IO) { runCatching { api.serverVersion() }.getOrDefault("") }
+                busy = true
+                refreshLibrary()
+            } catch (error: Exception) {
+                status = error.message ?: "扫描失败"
+            } finally {
+                busy = false
+                diagnosticsLoading = false
+            }
+        }
+    }
+
     // -------------------------------------------------------------- playback
 
     fun play(tracks: List<TvApi.Track>, index: Int) {
+        playbackError = ""
         player?.play(tracks, index)
     }
 
     fun playOne(track: TvApi.Track, context: List<TvApi.Track>? = null) {
+        playbackError = ""
         val rows = context?.takeIf { it.isNotEmpty() } ?: listOf(track)
         val index = rows.indexOfFirst { it.id == track.id }.coerceAtLeast(0)
         player?.play(rows, index)
@@ -293,10 +599,12 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun next() {
+        playbackError = ""
         player?.next()
     }
 
     fun previous() {
+        playbackError = ""
         player?.previous()
     }
 
@@ -313,6 +621,7 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         lyricsState = LyricState.LOADING
         lyricsText = ""
         lyricsLines = emptyList()
+        lyricsManualAt = 0
         viewModelScope.launch {
             try {
                 val lyrics = withContext(Dispatchers.IO) { api.lyrics(track.id) }
@@ -329,6 +638,11 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 if (lyricsTrackId == track.id) lyricsState = LyricState.FAILED
             }
         }
+    }
+
+    /** 遥控器手动滚动：接下来几秒内不再自动跟随当前行。 */
+    fun noteLyricsManualScroll() {
+        lyricsManualAt = System.currentTimeMillis()
     }
 
     /** LRC 行解析：没有时间戳的纯文本也保留，只是不做逐行高亮。 */

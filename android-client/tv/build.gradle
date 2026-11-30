@@ -18,7 +18,7 @@ android {
         applicationId "com.fnaudio.client.tv"
         minSdk 23
         targetSdk 36
-        versionCode 442
+        versionCode 443
         versionName appVersionName
     }
 
@@ -44,6 +44,9 @@ android {
 
     buildFeatures {
         compose true
+        // 设置页要显示客户端版本；app 模块默认生成 BuildConfig，库模块与显式开关在
+        // 不同 AGP 版本上默认值不一致，这里写死，别靠默认值。
+        buildConfig true
     }
 
     compileOptions {

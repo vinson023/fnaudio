@@ -50,9 +50,16 @@ public final class TvApi {
         public final String format;
         public final int trackNo;
         public final String coverKey;
+        /**
+         * A row that is one slice of a CUE image. The original file is the whole
+         * album, so playing it directly would start from the first track.
+         */
+        public final boolean cueTrack;
+        /** 1-bit source: ExoPlayer cannot decode it at all. */
+        public final boolean isDsd;
 
         Track(String id, String title, String artist, String album, long durationMs,
-              String format, int trackNo, String coverKey) {
+              String format, int trackNo, String coverKey, boolean cueTrack, boolean isDsd) {
             this.id = id;
             this.title = title;
             this.artist = artist;
@@ -61,6 +68,8 @@ public final class TvApi {
             this.format = format;
             this.trackNo = trackNo;
             this.coverKey = coverKey;
+            this.cueTrack = cueTrack;
+            this.isDsd = isDsd;
         }
 
         boolean hasCover() {
@@ -97,6 +106,56 @@ public final class TvApi {
             this.subtitle = subtitle;
             this.trackCount = trackCount;
             this.coverKey = coverKey;
+        }
+    }
+
+    /** One row of the folder browser ({@code /api/library/folders}). */
+    public static final class Folder {
+        public final String name;
+        public final String path;
+        public final String root;
+        public final int trackCount;
+
+        Folder(String name, String path, String root, int trackCount) {
+            this.name = name;
+            this.path = path;
+            this.root = root;
+            this.trackCount = trackCount;
+        }
+    }
+
+    /** Library health as {@code /api/library/status} reports it. */
+    public static final class LibraryStatus {
+        public final int trackCount;
+        public final int rootCount;
+        public final boolean scanning;
+        public final String lastError;
+        public final long lastScanAt;
+
+        LibraryStatus(int trackCount, int rootCount, boolean scanning, String lastError, long lastScanAt) {
+            this.trackCount = trackCount;
+            this.rootCount = rootCount;
+            this.scanning = scanning;
+            this.lastError = lastError;
+            this.lastScanAt = lastScanAt;
+        }
+    }
+
+    /** The handful of runtime settings the settings pane mirrors. */
+    public static final class Runtime {
+        public final String rendererName;
+        public final boolean dlnaRenderer;
+        public final boolean volumeFallback;
+        public final boolean connectionPool;
+        public final long lyricsCacheBytes;
+
+        Runtime(String rendererName, boolean dlnaRenderer, boolean volumeFallback,
+                boolean connectionPool, long lyricsCacheBytes) {
+            this.rendererName = rendererName;
+            this.dlnaRenderer = dlnaRenderer;
+            this.volumeFallback = volumeFallback;
+            this.connectionPool = connectionPool;
+            this.lyricsCacheBytes = lyricsCacheBytes;
         }
     }
 
@@ -364,6 +423,102 @@ public final class TvApi {
         return new Lyrics(text, status, pending);
     }
 
+    // --------------------------------------------------------------- folders
+
+    /** Top-level music roots the scanner is allowed to index. */
+    public List<Folder> folderRoots() throws IOException {
+        return parseFolders(request("api/library/roots"), "roots");
+    }
+
+    /** Immediate subfolders of one directory (empty {@code parent} = the root). */
+    public List<Folder> folders(String root, String parent, int limit) throws IOException {
+        HttpUrl url = baseBuilder("api/library/folders")
+                .addQueryParameter("root", root == null ? "" : root)
+                .addQueryParameter("parent", parent == null ? "" : parent)
+                .addQueryParameter("paged", "1")
+                .addQueryParameter("limit", String.valueOf(clampLimit(limit)))
+                .addQueryParameter("dir", "asc")
+                .build();
+        return parseFolders(request(url), "folders");
+    }
+
+    /** Tracks that sit directly in one folder. */
+    public List<Track> folderTracks(String root, String folder, int limit) throws IOException {
+        HttpUrl url = baseBuilder("api/library")
+                .addQueryParameter("paged", "1")
+                .addQueryParameter("view", "folders")
+                .addQueryParameter("root", root == null ? "" : root)
+                .addQueryParameter("folder", folder == null ? "" : folder)
+                .addQueryParameter("sort", "title")
+                .addQueryParameter("dir", "asc")
+                .addQueryParameter("limit", String.valueOf(clampLimit(limit)))
+                .build();
+        return parseTracks(request(url));
+    }
+
+    private List<Folder> parseFolders(JSONObject payload, String key) {
+        JSONArray rows = payload.optJSONArray(key);
+        if (rows == null) return Collections.emptyList();
+        List<Folder> folders = new ArrayList<>(rows.length());
+        for (int index = 0; index < rows.length(); index++) {
+            JSONObject row = rows.optJSONObject(index);
+            if (row == null) continue;
+            String path = text(row, "path", "");
+            String name = text(row, "name", "");
+            if (path.isEmpty() && name.isEmpty()) continue;
+            folders.add(new Folder(
+                    name.isEmpty() ? path : name,
+                    path,
+                    text(row, "root", ""),
+                    number(row, "track_count", 0)));
+        }
+        return folders;
+    }
+
+    // ------------------------------------------------------------- diagnostics
+
+    /**
+     * Library counters used by the settings pane.
+     *
+     * <p>{@code refresh=true} asks the server to run a round now; the TV uses it
+     * for the same "重新扫描" the page offers, instead of inventing a second
+     * scan entry point.
+     */
+    public LibraryStatus libraryStatus(boolean refresh) throws IOException {
+        JSONObject payload = request("api/library/status" + (refresh ? "?refresh=1" : ""));
+        JSONObject status = payload.optJSONObject("status");
+        if (status == null) status = payload;
+        JSONArray roots = status.optJSONArray("roots");
+        int rootCount = roots == null ? number(status, "root_count", 0) : roots.length();
+        return new LibraryStatus(
+                number(status, "count", number(status, "total", 0)),
+                rootCount,
+                status.optBoolean("scanning", false),
+                text(status, "last_error", ""),
+                number(status, "last_scan", 0));
+    }
+
+    /** Version reported by the running server ({@code /api/access}). */
+    public String serverVersion() throws IOException {
+        return text(request("api/access"), "version", "");
+    }
+
+    /** Runtime switches the settings pane mirrors; all read-only here. */
+    public Runtime runtime() throws IOException {
+        JSONObject payload = request("api/config/runtime");
+        JSONObject config = payload.optJSONObject("config");
+        if (config == null) config = new JSONObject();
+        return new Runtime(
+                text(config, "renderer_name", ""),
+                config.optBoolean("dlna_renderer_enabled", false),
+                config.optBoolean("volume_software_fallback_enabled", false),
+                // 键名必须是服务端真正写出来的那两个：`library_connection_pool`
+                // 与 `metadata_lyrics_cache_max_bytes`。写成更"顺"的名字不会报错，
+                // 只会永远读到默认值，界面上就变成一个假的「关闭」。
+                config.optBoolean("library_connection_pool", false),
+                number(config, "metadata_lyrics_cache_max_bytes", 0));
+    }
+
     // --------------------------------------------------------------- artwork
 
     /**
@@ -386,14 +541,66 @@ public final class TvApi {
         return profile.fnAudioUrl() + relative;
     }
 
-    /** Absolute playback URL for a track row. */
+    /**
+     * Absolute playback URL for a track row.
+     *
+     * <p>The stream route must name the container the client can decode. Asking
+     * for {@code original} unconditionally looked harmless but only worked on
+     * formats ExoPlayer can open by itself (FLAC/MP3/AAC/WAV): APE, WMA and, more
+     * importantly, a CUE slice of an image all came back as bytes ExoPlayer
+     * either cannot parse or parses from the wrong offset. Those are exactly the
+     * formats a Chinese / audiophile library is full of, so the routing below
+     * mirrors {@code nativePlaybackUrl()} in the phone's page instead of
+     * guessing from the extension on the client:
+     *
+     * <ul>
+     *   <li>CUE slice → {@code cue_flac} (server cuts the segment out)</li>
+     *   <li>DSD → {@code dsd_wav} (ExoPlayer has no 1-bit decoder)</li>
+     *   <li>APE → {@code ape_flac} (lossless, ExoPlayer cannot read Monkey's
+     *       Audio)</li>
+     *   <li>anything outside the natively decodable set → {@code mp3}</li>
+     * </ul>
+     */
     public String mediaUrl(Track track) {
-        // ExoPlayer 没有 DSD 解码器，DSD 直接按原样推送会解码失败；让服务端先转成
-        // 96 kHz/24 bit 的 WAV（与手机端 DLNA 回落同一条路径），代价是这一首不再
-        // 位完美——电视端本来也不做 DSD 直通。
         String format = track.format == null ? "" : track.format.toUpperCase(Locale.ROOT);
-        String mode = format.startsWith("DSD") ? "dsd_wav" : "original";
-        return profile.fnAudioUrl() + "media/" + track.id + "?transcode=" + mode;
+        String mode;
+        if (track.cueTrack) {
+            // A slice has to be cut server-side; asking for the original (or the
+            // plain DSD wav lane) hands back the whole image from sample zero.
+            mode = "cue_flac";
+        } else if (track.isDsd) {
+            mode = "dsd_wav";
+        } else if ("APE".equals(format)) {
+            mode = "ape_flac";
+        } else if (!nativelyPlayable(format)) {
+            mode = "mp3";
+        } else {
+            mode = "original";
+        }
+        return profile.fnAudioUrl() + "media/" + Uri.encode(track.id) + "?transcode=" + mode;
+    }
+
+    /**
+     * Containers ExoPlayer opens without help: the same set the page treats as
+     * natively playable. An unknown or empty format is deliberately not here -
+     * converting an unknown file is cheap, handing over bytes that cannot be
+     * decoded is not.
+     */
+    private static boolean nativelyPlayable(String format) {
+        switch (format) {
+            case "MP3":
+            case "M4A":
+            case "AAC":
+            case "MP4":
+            case "FLAC":
+            case "OGG":
+            case "OGA":
+            case "OPUS":
+            case "WAV":
+                return true;
+            default:
+                return false;
+        }
     }
 
     /** Adds the same credentials the phone client uses in OkHttp mode. */
@@ -472,7 +679,9 @@ public final class TvApi {
                     secondsToMillis(row),
                     text(row, "format", ""),
                     number(row, "track_no", 0),
-                    coverKey));
+                    coverKey,
+                    number(row, "cue_track", 0) != 0,
+                    number(row, "is_dsd", 0) != 0 || text(row, "format", "").toUpperCase(Locale.ROOT).startsWith("DSD")));
         }
         return tracks;
     }

@@ -117,15 +117,31 @@ fun PosterCard(
     }
 }
 
-/** 一行「标题 + 横向列表」，首页与详情页共用。 */
+/**
+ * 一行「标题 + 横向列表」，首页与详情页共用。
+ *
+ * [action] 是可选的右对齐入口（例如「全部音乐」）：放在标题行里而不是列表末尾，
+ * 遥控器上下移动时焦点顺序才和视觉顺序一致。
+ */
 @Composable
 fun SectionRow(
     title: String,
     modifier: Modifier = Modifier,
+    action: (@Composable () -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     Column(modifier.fillMaxWidth().padding(bottom = 28.dp)) {
-        FnSectionTitle(title)
+        if (action == null) {
+            FnSectionTitle(title)
+        } else {
+            Row(
+                Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                FnSectionTitle(title, Modifier.weight(1f))
+                action()
+            }
+        }
         content()
     }
 }
