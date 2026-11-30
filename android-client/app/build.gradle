@@ -17,8 +17,8 @@ android {
         applicationId "com.fnaudio.client"
         minSdk 23
         targetSdk 36
-        versionCode 443
-        versionName "0.2.185"
+        versionCode 444
+        versionName "0.2.186"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 

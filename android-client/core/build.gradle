@@ -15,7 +15,7 @@ android {
         // AuthDiagnostics 报告里要带版本号；库模块的 BuildConfig 默认没有这两个字段，
         // 由这里补上，取值与 :app / :tv 保持一致（发布脚本会校验三处 versionName）。
         buildConfigField "String", "VERSION_NAME", "\"${appVersionName}\""
-        buildConfigField "int", "VERSION_CODE", "443"
+        buildConfigField "int", "VERSION_CODE", "444"
     }
 
     buildFeatures {

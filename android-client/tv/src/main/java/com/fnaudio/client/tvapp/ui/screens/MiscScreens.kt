@@ -118,9 +118,10 @@ private fun SearchField(
 
 @Composable
 fun LoginScreen(vm: TvViewModel) {
-    var host by remember { mutableStateOf("") }
-    var port by remember { mutableStateOf("5666") }
-    var user by remember { mutableStateOf("") }
+    // 地址与账号来自明文提示（见 TvViewModel.hintHost），密码永远不预填。
+    var host by remember { mutableStateOf(vm.hintHost) }
+    var port by remember { mutableStateOf(vm.hintPort.ifBlank { "5666" }) }
+    var user by remember { mutableStateOf(vm.hintUser) }
     var password by remember { mutableStateOf("") }
     val first = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
@@ -148,7 +149,81 @@ fun LoginScreen(vm: TvViewModel) {
                 Spacer(Modifier.height(16.dp))
                 BasicText(vm.status, style = FnType.muted.copy(color = FnColors.danger))
             }
+            if (vm.storeError.isNotEmpty()) {
+                Spacer(Modifier.height(10.dp))
+                BasicText(vm.storeError, style = FnType.badge.copy(color = FnColors.danger))
+            }
+            // 正常情况下恢复成功时根本走不到这一页；只有存档读不出来时才会
+            // 落到这里，此时把已保存的服务器列出来，至少不用重新记地址。
+            if (vm.savedProfiles.isNotEmpty()) {
+                Spacer(Modifier.height(22.dp))
+                BasicText("已保存的服务器", style = FnType.badge)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    vm.savedProfiles.take(3).forEach { saved ->
+                        ActionButton(
+                            "${saved.name.ifBlank { saved.host }} · ${saved.host}:${saved.port}",
+                            onClick = { vm.reconnect(saved) },
+                        )
+                    }
+                }
+            }
         }
+    }
+}
+
+/**
+ * 令牌过期时的重登页。
+ *
+ * 档案还在（地址、账号、密码都在加密存储里），只是 token 失效；把整张登录表
+ * 单再摆一遍会让人以为"又没记住我"，所以这里只要求一次密码，并提供"换一个
+ * 服务器"这条明确的退路。
+ */
+@Composable
+fun ReauthScreen(vm: TvViewModel, onSwitchServer: () -> Unit) {
+    var password by remember { mutableStateOf("") }
+    val field = remember { FocusRequester() }
+    LaunchedEffect(Unit) { runCatching { field.requestFocus() } }
+    FnScreen {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            BasicText("登录已过期", style = FnType.hero)
+            BasicText(
+                "服务器与账号都还记着，输入一次密码就能继续。",
+                style = FnType.muted,
+            )
+            Spacer(Modifier.height(24.dp))
+            InfoLine("服务器", "${vm.profile?.host ?: "-"}:${vm.profile?.port ?: "-"}")
+            InfoLine("账号", vm.profile?.username ?: "-")
+            Spacer(Modifier.height(20.dp))
+            FormField(
+                "密码",
+                password,
+                { password = it },
+                Modifier.focusRequester(field),
+                password = true,
+            )
+            Spacer(Modifier.height(20.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                ActionButton(
+                    if (vm.busy) "连接中…" else "重新登录",
+                    { vm.reauthenticate(password) },
+                    primary = true,
+                )
+                ActionButton("换一个服务器", onSwitchServer)
+            }
+            if (vm.status.isNotEmpty()) {
+                Spacer(Modifier.height(16.dp))
+                BasicText(vm.status, style = FnType.muted.copy(color = FnColors.danger))
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(Modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+        BasicText(label, style = FnType.muted, modifier = Modifier.width(120.dp))
+        BasicText(value, style = FnType.body, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -322,8 +397,13 @@ fun SettingsScreen(vm: TvViewModel, onLoggedOut: () -> Unit) {
                 "服务端版本" to (vm.serverVersion.takeIf { it.isNotBlank() } ?: "读取中…"),
                 "客户端版本" to vm.clientVersion,
                 "服务器" to (vm.profile?.host ?: "-"),
+                "自动登录" to if (vm.profilePersisted) "已保存" else "未保存（仅本次有效）",
             ),
-            "两端共用同一份账号状态；收藏与播放列表在这里只读。",
+            (
+                vm.storeError.ifEmpty {
+                    "两端共用同一份账号状态；收藏与播放列表在这里只读。"
+                }
+                ),
         ),
     )
 

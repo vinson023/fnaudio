@@ -1,6 +1,7 @@
 package com.fnaudio.client.tvapp
 
 import android.app.Application
+import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -31,6 +32,14 @@ import java.util.Locale
 class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SecureProfileStore(app)
+    /**
+     * 明文的「上次连过谁」——只存主机、端口、用户名。
+     *
+     * 不是密码、不是令牌，作用是当加密档案本身读不出来（密钥库被重置、写在半路
+     * 被打断）时，登录表单仍然是填好的，用户只要补一次密码，而不是面对三个空栏
+     * 位去回忆 NAS 地址。真正的凭据永远只在 [SecureProfileStore] 里。
+     */
+    private val hintPrefs = app.getSharedPreferences("fnaudio.tv.hint", android.content.Context.MODE_PRIVATE)
 
     var profile by mutableStateOf<ConnectionProfile?>(null); private set
     var imageLoader by mutableStateOf<ImageLoader?>(null); private set
@@ -90,6 +99,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
     private var api: TvApi? = null
     private var player: TvPlayer? = null
     private var lyricsTrackId: String? = null
+    /** 令牌被拒后用存档密码自动重登，只试一次，避免密码旧了时来回打。 */
+    private var autoReauthTried = false
     // 这两个必须是 Compose 状态：左侧抽屉直接渲染播放列表，用普通字段时数据到了
     // 也不会重组，菜单上就永远看不到自建列表。
     private var favorites by mutableStateOf<List<String>>(emptyList())
@@ -97,17 +108,100 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
 
     enum class LyricState { IDLE, LOADING, READY, PENDING, EMPTY, FAILED }
 
+    private companion object {
+        /** adb logcat -s fnAudioTv 就能看到恢复/保存的每一次决策。 */
+        const val TAG = "fnAudioTv"
+    }
+
     data class LyricLine(val timeMs: Long, val text: String)
 
     val hasProfile: Boolean get() = profile != null
     val clientVersion: String get() = BuildConfig.VERSION_NAME
 
+    /** 已保存的服务器，登录页把它们列出来，不必每次重新输地址。 */
+    var savedProfiles by mutableStateOf<List<ConnectionProfile>>(emptyList()); private set
+    /** 系统密钥库写失败时的一句话（有些电视盒子没有可用的 AndroidKeyStore）。 */
+    var storeError by mutableStateOf(""); private set
+    /** 令牌失效：档案还在，但需要重新输一次密码。 */
+    var sessionExpired by mutableStateOf(false); private set
+    var hintHost by mutableStateOf(hintPrefs.getString("host", "").orEmpty()); private set
+    var hintPort by mutableStateOf(hintPrefs.getString("port", "").orEmpty()); private set
+    var hintUser by mutableStateOf(hintPrefs.getString("user", "").orEmpty()); private set
+
+    /** 设置页用来判断「下次能不能自动登录」。 */
+    val profilePersisted: Boolean
+        get() = profile?.let { saved -> savedProfiles.any { it.id == saved.id } } == true
+
     init {
-        val active = store.active()
-        if (active != null) {
-            adopt(active)
-            viewModelScope.launch { refreshLibrary() }
+        restore()
+    }
+
+    /**
+     * 启动时恢复上次的连接。
+     *
+     * 这里不只看 `active()`：`activeId` 与档案写在同一个加密记录里，任何一次
+     * 不完整的写入都可能出现「档案还在、activeId 空了」的组合，而界面上的表现
+     * 就是「没记住登录」。档案存在时取最近更新的一条并重新标记为当前，比让用户
+     * 重新输一遍地址与密码更接近他期望的行为；真正决定还能不能用的是随后那次
+     * 曲库请求（401 会走 [sessionExpired]）。
+     */
+    private fun restore() {
+        savedProfiles = runCatching { store.list() }.getOrElse {
+            storeError = "读取已保存的连接失败：${it.message ?: "未知原因"}"
+            emptyList()
         }
+        val active = runCatching { store.active() }.getOrNull()
+        val restored = active ?: savedProfiles.firstOrNull()?.also { candidate ->
+            runCatching { store.setActive(candidate.id) }
+            Log.i(TAG, "activeId was missing; re-activated ${candidate.id}")
+        }
+        if (restored == null) {
+            Log.i(TAG, "no saved profile; showing login")
+            return
+        }
+        Log.i(TAG, "restored profile ${restored.id} (active=${active != null})")
+        rememberHint(restored)
+        val adopted = runCatching { adopt(restored) }
+        if (adopted.isFailure) {
+            // 存档里的字段可能来自更早的版本（例如端口为 0、主机为空）。这种档案
+            // 在构造网络层时就会抛异常，而构造函数里崩溃等于每次启动都闪退；退回
+            // 登录页并说清原因，比让人以为"应用坏了"好。
+            Log.w(TAG, "saved profile is unusable", adopted.exceptionOrNull())
+            profile = null
+            api = null
+            player?.release()
+            player = null
+            storeError = "保存的连接已损坏，请重新登录一次。"
+            return
+        }
+        viewModelScope.launch { refreshLibrary() }
+    }
+
+    /** 写入档案；失败也要让本次会话继续，并且把原因说清楚。 */
+    private fun persist(connection: ConnectionProfile) {
+        try {
+            store.upsert(connection, true)
+            storeError = ""
+            Log.i(TAG, "profile saved ${connection.id}")
+        } catch (error: Exception) {
+            // 少数电视盒子的 AndroidKeyStore 不可用。此时不能把密码明文落盘，
+            // 只能放弃「下次自动登录」，但本次必须可用，且用户要知道为什么。
+            storeError = "这台电视无法安全保存登录信息，下次需要重新登录。"
+            Log.w(TAG, "profile store write failed", error)
+        }
+        savedProfiles = runCatching { store.list() }.getOrDefault(savedProfiles)
+        rememberHint(connection)
+    }
+
+    private fun rememberHint(connection: ConnectionProfile) {
+        hintHost = connection.host
+        hintPort = connection.port.toString()
+        hintUser = connection.username
+        hintPrefs.edit()
+            .putString("host", connection.host)
+            .putString("port", connection.port.toString())
+            .putString("user", connection.username)
+            .apply()
     }
 
     private fun adopt(profile: ConnectionProfile) {
@@ -182,8 +276,10 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             password,
             object : FnOsAuthClient.Callback {
                 override fun onSuccess(authenticated: ConnectionProfile) {
-                    store.upsert(authenticated, true)
+                    persist(authenticated)
                     adopt(authenticated)
+                    sessionExpired = false
+                    autoReauthTried = false
                     busy = false
                     status = ""
                     viewModelScope.launch { refreshLibrary() }
@@ -195,6 +291,21 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
                 }
             },
         )
+    }
+
+    /** 用已保存的档案直接重连（密码也在档案里），登录页的"服务器"列表用它。 */
+    fun reconnect(saved: ConnectionProfile) {
+        if (saved.password.isEmpty()) {
+            status = "这条记录没有保存密码，请重新输入"
+            return
+        }
+        login(saved.host, saved.port.toString(), saved.username, saved.password)
+    }
+
+    /** 令牌过期的重登：主机/账号沿用当前档案，只需要一次密码。 */
+    fun reauthenticate(password: String) {
+        val current = profile ?: return
+        login(current.host, current.port.toString(), current.username, password)
     }
 
     fun coverUrl(group: TvApi.Group): String =
@@ -225,6 +336,8 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
         lyricsLines = emptyList()
         favorites = emptyList()
         playlists = emptyList()
+        savedProfiles = runCatching { store.list() }.getOrDefault(emptyList())
+        sessionExpired = false
         libraryStatus = null
         runtime = null
         serverVersion = ""
@@ -251,7 +364,23 @@ class TvViewModel(app: Application) : AndroidViewModel(app) {
             allTracks = loaded.tracks
             loadUserState()
         } catch (error: Exception) {
-            status = error.message ?: "读取曲库失败"
+            if (error is TvApi.TvAuthException) {
+                // fnOS 的令牌会过期，而档案里存着密码。能自己续上就不要让用户
+                // 看到「登录已过期」——那正是他说的「记不住登录」。只试一次：
+                // 密码本身被改过时，第二次仍然失败就该让人来输。
+                val saved = profile
+                if (!autoReauthTried && saved != null && saved.password.isNotEmpty()) {
+                    autoReauthTried = true
+                    Log.i(TAG, "token rejected; retrying with the stored password")
+                    login(saved.host, saved.port.toString(), saved.username, saved.password)
+                    return
+                }
+                sessionExpired = true
+                status = "登录已过期，请重新输入密码"
+                Log.i(TAG, "session expired on refresh")
+            } else {
+                status = error.message ?: "读取曲库失败"
+            }
         } finally {
             busy = false
         }

@@ -47,6 +47,7 @@ import com.fnaudio.client.tvapp.ui.screens.HomeScreen
 import com.fnaudio.client.tvapp.ui.screens.LoginScreen
 import com.fnaudio.client.tvapp.ui.screens.LyricsScreen
 import com.fnaudio.client.tvapp.ui.screens.NowPlayingScreen
+import com.fnaudio.client.tvapp.ui.screens.ReauthScreen
 import com.fnaudio.client.tvapp.ui.screens.SearchScreen
 import com.fnaudio.client.tvapp.ui.screens.SettingsScreen
 
@@ -103,6 +104,11 @@ fun creatorRoute(view: String, name: String, subtitle: String): String =
 fun FnTvApp(vm: TvViewModel) {
     if (!vm.hasProfile) {
         LoginScreen(vm)
+        return
+    }
+    // 令牌过期但档案还在：要求补一次密码，而不是把人踢回空白登录页。
+    if (vm.sessionExpired) {
+        ReauthScreen(vm, onSwitchServer = { vm.logout() })
         return
     }
     val nav = rememberNavController()

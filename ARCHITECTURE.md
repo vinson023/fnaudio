@@ -1,6 +1,6 @@
 # fnAudio 架构
 
-> 当前源码版本：`0.2.185`  
+> 当前源码版本：`0.2.186`  
 > fnOS 源码：`C:\path\to\fnAudio\src`  
 > Android 源码：`C:\path\to\fnAudio\android-client`
 
