@@ -1,3 +1,7 @@
+try:
+    from android_sources import java_file
+except ImportError:  # 以 tests.* 包名导入时（python -m unittest tests.x）
+    from tests.android_sources import java_file
 """The access-code verification must survive the gateway redirecting it.
 
 Reported: on a public / FN Connect route the app failed with
@@ -18,9 +22,8 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NETWORK = ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network"
-AUTH = (NETWORK / "FnOsAuthClient.java").read_text(encoding="utf-8")
-COOKIES = (NETWORK / "SessionCookies.java").read_text(encoding="utf-8")
+AUTH = java_file("network/FnOsAuthClient.java").read_text(encoding="utf-8")
+COOKIES = java_file("network/SessionCookies.java").read_text(encoding="utf-8")
 
 # The redirect is followed here, one hop at a time, so the cookie on the 302 is read.
 assert "followRedirects(false)" in AUTH, "the access-code request must inspect every hop itself"

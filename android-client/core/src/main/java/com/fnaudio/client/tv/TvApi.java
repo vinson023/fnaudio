@@ -1,6 +1,7 @@
 package com.fnaudio.client.tv;
 
 import android.content.Context;
+import android.net.Uri;
 
 import androidx.annotation.Nullable;
 
@@ -64,6 +65,23 @@ public final class TvApi {
 
         boolean hasCover() {
             return coverKey != null && !coverKey.isEmpty();
+        }
+    }
+
+    /** Lyrics for one track, as {@code /api/lyrics} projects them. */
+    public static final class Lyrics {
+        public final String text;
+        public final String status;
+        public final boolean pending;
+
+        Lyrics(String text, String status, boolean pending) {
+            this.text = text == null ? "" : text;
+            this.status = status == null ? "" : status;
+            this.pending = pending;
+        }
+
+        public boolean isEmpty() {
+            return text.trim().isEmpty();
         }
     }
 
@@ -331,6 +349,21 @@ public final class TvApi {
         }
         return playlists;
     }
+    /**
+     * Lyrics for one track.
+     *
+     * <p>The phone client treats "no lyrics yet" as retryable: the metadata
+     * service writes them later. The TV surfaces the same three outcomes —
+     * body, pending, no match — instead of showing an empty panel forever.
+     */
+    public Lyrics lyrics(String trackId) throws IOException {
+        JSONObject payload = request("api/lyrics?track_id=" + Uri.encode(trackId == null ? "" : trackId));
+        String text = text(payload, "lyrics", "");
+        String status = text(payload, "status", "");
+        boolean pending = payload.optBoolean("pending", false) || "pending".equalsIgnoreCase(status);
+        return new Lyrics(text, status, pending);
+    }
+
     // --------------------------------------------------------------- artwork
 
     /**
@@ -355,7 +388,12 @@ public final class TvApi {
 
     /** Absolute playback URL for a track row. */
     public String mediaUrl(Track track) {
-        return profile.fnAudioUrl() + "media/" + track.id + "?transcode=original";
+        // ExoPlayer 没有 DSD 解码器，DSD 直接按原样推送会解码失败；让服务端先转成
+        // 96 kHz/24 bit 的 WAV（与手机端 DLNA 回落同一条路径），代价是这一首不再
+        // 位完美——电视端本来也不做 DSD 直通。
+        String format = track.format == null ? "" : track.format.toUpperCase(Locale.ROOT);
+        String mode = format.startsWith("DSD") ? "dsd_wav" : "original";
+        return profile.fnAudioUrl() + "media/" + track.id + "?transcode=" + mode;
     }
 
     /** Adds the same credentials the phone client uses in OkHttp mode. */

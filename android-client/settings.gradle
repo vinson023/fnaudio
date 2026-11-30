@@ -1,5 +1,9 @@
 pluginManagement {
     repositories {
+        // 国内网络到 dl.google.com 不通，阿里云的 google 镜像承载同一批 androidx 坐标；
+        // 顺序放在 google() 之前，避免每次解析都先等一次超时。
+        maven { url "https://maven.aliyun.com/repository/google" }
+        maven { url "https://maven.aliyun.com/repository/public" }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -9,6 +13,8 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        maven { url "https://maven.aliyun.com/repository/google" }
+        maven { url "https://maven.aliyun.com/repository/public" }
         google()
         mavenCentral()
     }
@@ -16,3 +22,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "fnAudioAndroid"
 include(":app")
+include(":core")
+include(":tv")

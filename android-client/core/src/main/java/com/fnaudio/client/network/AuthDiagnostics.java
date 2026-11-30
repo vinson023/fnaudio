@@ -2,7 +2,7 @@ package com.fnaudio.client.network;
 
 import androidx.annotation.Nullable;
 
-import com.fnaudio.client.BuildConfig;
+import com.fnaudio.client.core.BuildConfig;
 import com.fnaudio.client.data.ConnectionProfile;
 
 import java.text.SimpleDateFormat;

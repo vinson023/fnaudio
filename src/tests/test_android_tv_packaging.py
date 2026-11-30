@@ -21,6 +21,11 @@ from pathlib import Path
 import re
 import unittest
 
+try:
+    from android_sources import java_file
+except ImportError:
+    from tests.android_sources import java_file
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ANDROID_ROOT = REPO_ROOT / "android-client"
 APP_ROOT = ANDROID_ROOT / "app"
@@ -104,8 +109,8 @@ class AndroidTvPackagingTests(unittest.TestCase):
             self.assertIn(expected, script)
 
     def test_tv_client_exposes_search_favorites_and_playlists(self):
-        api = (ANDROID_ROOT / "app" / "src" / "main" / "java" / "com" / "fnaudio" /
-               "client" / "tv" / "TvApi.java").read_text(encoding="utf-8")
+        # R641: TvApi 搬到了 :core，路径由 helper 解析，别在这里写死模块名。
+        api = java_file("com/fnaudio/client/tv/TvApi.java").read_text(encoding="utf-8")
         for method in ("searchTracks(", "userState(", "tracksByIds(",
                        "groupsByView(", "creatorTracks(", "tracksByView("):
             self.assertIn(method, api)

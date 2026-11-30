@@ -1,9 +1,14 @@
 import pathlib
+
+try:
+    from android_sources import java_file, java_package
+except ImportError:  # 以 tests.* 包名导入时（python -m unittest tests.x）
+    from tests.android_sources import java_file, java_package
 import unittest
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
-TPPS_TUNNEL = ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "TppsTunnel.java"
+TPPS_TUNNEL = java_file("network/TppsTunnel.java")
 
 
 class AndroidTppsLifecycleTests(unittest.TestCase):
@@ -35,7 +40,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("Executors.newSingleThreadExecutor()", source)
 
     def test_secure_profile_store_serializes_cross_instance_read_modify_write(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "data" / "SecureProfileStore.java").read_text(encoding="utf-8")
+        source = (java_file("data/SecureProfileStore.java")).read_text(encoding="utf-8")
         self.assertIn("private static final Object STATE_LOCK = new Object();", source)
         self.assertGreaterEqual(source.count("synchronized (STATE_LOCK)"), 6)
         self.assertNotIn("public synchronized ", source)
@@ -50,7 +55,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("unreadableCiphertext = encrypted;", oversized_branch)
 
     def test_login_resolver_does_not_evict_tls_connections_on_main_thread(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertNotIn("connectionPool().evictAll()", source)
         self.assertIn("client.dispatcher().executorService().shutdown();", source)
         self.assertIn("public void close()", source)
@@ -70,7 +75,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         * a certificate that does not match the pin is a hard failure;
         * the login form no longer offers the decision to the user.
         """
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "HttpClientFactory.java").read_text(encoding="utf-8")
+        source = (java_file("network/HttpClientFactory.java")).read_text(encoding="utf-8")
         policy = source[source.index("static boolean shouldTrustEndpoint"):
                         source.index("private static void trustPinnedSelfSigned")]
         self.assertIn("return profile != null && profile.https;", policy)
@@ -88,11 +93,11 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         layout = (ROOT / "android-client" / "app" / "src" / "main" / "res" / "layout" / "activity_login.xml").read_text(encoding="utf-8")
         self.assertNotIn("trustSelfSigned", layout,
                          "允许自签名证书 must stay off the login form")
-        login = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "LoginActivity.java").read_text(encoding="utf-8")
+        login = (java_file("ui/LoginActivity.java")).read_text(encoding="utf-8")
         self.assertNotIn("R.id.trustSelfSigned", login)
 
     def test_resolver_handles_close_race_during_call_submission(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("import java.util.concurrent.RejectedExecutionException;", source)
         self.assertIn("if (generation < 0L)", source)
         self.assertIn("catch (RejectedExecutionException error)", source)
@@ -101,8 +106,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn('main.post(() -> callback.onError("FN Connect 解析器已关闭"));', source)
 
     def test_resolver_close_cancels_owned_work_before_dispatcher_shutdown(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         close = source[source.index("public void close()"):source.index("private boolean isActive", source.index("public void close()"))]
         self.assertIn("++callGeneration", close)
         self.assertIn("relayConfigClient.cancel()", close)
@@ -113,14 +117,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertLess(close.index("activeCall.cancel()"), close.index("client.dispatcher().executorService().shutdown()"))
 
     def test_resolver_delivers_invalid_id_errors_on_the_main_handler(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         invalid_branch = source[source.index('if (!fnId.matches('):source.index('JSONObject payload', source.index('if (!fnId.matches('))]
         self.assertIn('deliver(generation, () -> callback.onError("FN ID 格式不正确"));', invalid_branch)
         self.assertNotIn('replaceActiveWork(null)', invalid_branch)
 
     def test_resolver_reserves_generation_before_call_construction_and_attaches_atomically(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         resolve = source[source.index("public void resolve(String rawFnId, Mode mode"):
                          source.index("private static String readBoundedText", source.index("public void resolve(String rawFnId, Mode mode"))]
         self.assertLess(resolve.index("replaceActiveWork(null)"), resolve.index("client.newCall(request)"))
@@ -131,13 +134,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("call.cancel();", attach)
 
     def test_relay_config_handles_dispatcher_shutdown_during_call_submission(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectRelayConfigClient.java")).read_text(encoding="utf-8")
         self.assertIn("import java.util.concurrent.RejectedExecutionException;", source)
         self.assertIn("catch (RejectedExecutionException error)", source)
         self.assertIn("if (finish(call)) callback.onError", source)
 
     def test_relay_config_keeps_response_call_cancellable_until_bounded_body_read_finishes(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectRelayConfigClient.java")).read_text(encoding="utf-8")
         response = source[source.index("public void onResponse"):source.index("private static String readBoundedText")]
         self.assertIn("if (!isActive(completedCall))", response)
         self.assertIn("String text = readBoundedText(responseBody, MAX_RESPONSE_BYTES);", response)
@@ -145,15 +148,14 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("private boolean isActive(Call call)", source)
 
     def test_playback_service_handles_dispatcher_shutdown_during_remote_submission(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("import java.util.concurrent.RejectedExecutionException;", source)
         self.assertGreaterEqual(source.count("catch (RejectedExecutionException error)"), 3)
         self.assertIn("remotePollInFlight = false;", source)
         self.assertIn("onRemoteEventStreamEnded(call);", source)
 
     def test_playback_service_tracks_and_cancels_remote_commands_when_session_changes(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_REMOTE_COMMAND_CALLS = 16", source)
         self.assertIn("private final Set<Call> remoteCommandCalls = new HashSet<>();", source)
         self.assertIn("if (!trackRemoteCommandCall(commandCall))", source)
@@ -164,25 +166,25 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertGreaterEqual(source.count("cancelRemoteCommandRequests();"), 3)
 
     def test_main_activity_handles_dispatcher_shutdown_during_native_request(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("import java.util.concurrent.RejectedExecutionException;", source)
         self.assertIn("nativeHttpCalls.remove(safeRequestId, call);", source)
         self.assertIn("原生网络服务正在关闭，请稍后重试", source)
 
     def test_main_activity_enforces_native_http_call_limit_before_accepting_call_n_plus_one(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("rejected = nativeHttpCalls.size() > MAX_NATIVE_HTTP_CALLS;", source)
         self.assertIn("replacement reuses an existing slot", source)
 
     def test_resolver_cancel_closes_active_direct_probe_socket(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("private Socket activeProbeSocket", source)
         self.assertIn("activeProbeSocket.close()", source)
         self.assertIn("private boolean isReachable(String host, int port, long generation)", source)
         self.assertIn("if (callGeneration != generation) return false;", source)
 
     def test_new_resolve_replaces_relay_tunnel_and_direct_probe_work_together(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("final long generation = replaceActiveWork(null);", source)
         self.assertIn("if (!attachActiveCall(call, generation))", source)
         self.assertIn("public void cancel() {\n        replaceActiveWork(null);", source)
@@ -193,7 +195,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("activeCall = replacement;", replacement)
 
     def test_direct_fn_connect_probes_have_a_total_time_budget(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("DIRECT_PROBE_BUDGET_MS = 8000L", source)
         self.assertIn("long deadlineElapsedRealtime = SystemClock.elapsedRealtime() + DIRECT_PROBE_BUDGET_MS;", source)
         self.assertIn("deadlineElapsedRealtime - SystemClock.elapsedRealtime()", source)
@@ -201,11 +203,11 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_bounded_android_response_readers_handle_zero_byte_reads(self):
         files = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java",
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java",
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java",
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java",
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java",
+            java_file("network/FnConnectResolver.java"),
+            java_file("network/FnConnectRelayConfigClient.java"),
+            java_file("playback/PlaybackService.java"),
+            java_file("playback/AuthenticatedBitmapLoader.java"),
+            java_file("ui/MainActivity.java"),
         )
         for path in files:
             source = path.read_text(encoding="utf-8")
@@ -213,8 +215,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_bounds_pending_downloads(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         self.assertIn("MAX_PENDING_LOADS = 16", source)
         self.assertIn("new ArrayBlockingQueue<>(MAX_PENDING_LOADS)", source)
@@ -225,8 +226,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_cancels_underlying_artwork_calls(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         self.assertIn("ConcurrentHashMap<SettableFuture<Bitmap>, Call> activeCalls", source)
         self.assertIn("future.addListener", source)
@@ -237,8 +237,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_does_not_repopulate_cache_after_shutdown(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         method = source[source.index("private void writeCached") : source.index("private File cacheFile")]
         self.assertIn("synchronized (lifecycleLock)", method)
@@ -248,8 +247,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_rejects_cross_origin_network_artwork(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         method = source[source.index("public ListenableFuture<Bitmap> loadBitmap") : source.index("public void shutdown")]
         self.assertIn('if (uri == null) return failedFuture("Artwork URI is missing");', method)
@@ -259,8 +257,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_does_not_hit_expired_cache_entries(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         self.assertIn("now - file.lastModified() > MAX_CACHE_AGE_MS", source)
         self.assertIn("file.delete();", source)
@@ -268,8 +265,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_reads_cache_size_from_open_descriptor(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         method = source[source.index("private byte[] readCached") : source.index("private void writeCached")]
         self.assertIn("try (FileInputStream input = new FileInputStream(file))", method)
@@ -280,8 +276,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_bitmap_loader_touches_cache_before_opening_descriptor(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         method = source[source.index("private byte[] readCached") : source.index("private void writeCached")]
         touch = method.index("file.setLastModified(now);")
@@ -290,8 +285,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_cover_cache_reclaims_temp_files_and_bounds_entry_count(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "AuthenticatedCoverCache.java"
+            java_file("ui/AuthenticatedCoverCache.java")
         ).read_text(encoding="utf-8")
         self.assertIn("MAX_ENTRIES = 256", source)
         self.assertIn("name.contains(\".tmp.\")", source)
@@ -308,8 +302,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_cover_cache_serializes_recency_touch_with_atomic_replace(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "AuthenticatedCoverCache.java"
+            java_file("ui/AuthenticatedCoverCache.java")
         ).read_text(encoding="utf-8")
         self.assertIn("private static final Object CACHE_LOCK = new Object();", source)
         open_method = source[source.index("@Nullable InputStream open") : source.index("void put")]
@@ -324,12 +317,10 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_shared_artwork_caches_protect_cross_activity_replacements(self):
         loader = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         cover = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "AuthenticatedCoverCache.java"
+            java_file("ui/AuthenticatedCoverCache.java")
         ).read_text(encoding="utf-8")
         self.assertIn("private static final Object ARTWORK_CACHE_LOCK = new Object();", loader)
         read_method = loader[loader.index("private byte[] readCached"):loader.index("private void writeCached")]
@@ -344,16 +335,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_authenticated_artwork_caches_are_scoped_to_connection_profile(self):
         loader = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         cover = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "AuthenticatedCoverCache.java"
+            java_file("ui/AuthenticatedCoverCache.java")
         ).read_text(encoding="utf-8")
         main = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "MainActivity.java"
+            java_file("ui/MainActivity.java")
         ).read_text(encoding="utf-8")
         self.assertIn('profileScope.length() + ":" + profileScope + uri.toString()', loader)
         self.assertIn('open(String scope, String key)', cover)
@@ -364,8 +352,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_cancelled_artwork_load_does_not_write_or_decode_after_download(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         method = source[source.index("public ListenableFuture<Bitmap> loadBitmap") : source.index("public void shutdown")]
         self.assertGreaterEqual(method.count("if (future.isCancelled()) return;"), 3)
@@ -374,15 +361,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_bitmap_loader_recycles_bitmap_when_future_delivery_is_rejected(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         self.assertGreaterEqual(source.count("if (!future.set(bitmap)) bitmap.recycle();"), 2)
 
     def test_main_activity_captures_response_media_type_before_closing_thumbnail_body(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "MainActivity.java"
+            java_file("ui/MainActivity.java")
         ).read_text(encoding="utf-8")
         body_line = source.index("ResponseBody body = response.body();")
         media_line = source.index("MediaType mediaType = body == null ? null : body.contentType();")
@@ -398,8 +383,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_main_activity_closes_intercepted_response_when_webview_handoff_fails(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "MainActivity.java"
+            java_file("ui/MainActivity.java")
         ).read_text(encoding="utf-8")
         response_line = source.index("response = client.newCall(builder.build()).execute();")
         handoff_line = source.index("responseOwnedByWebView = true;", response_line)
@@ -412,8 +396,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_main_activity_rejects_stale_intercept_response_after_destroy(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "MainActivity.java"
+            java_file("ui/MainActivity.java")
         ).read_text(encoding="utf-8")
         response_line = source.index("response = client.newCall(builder.build()).execute();")
         current_check = source.index("if (!isCurrentWebResourceClient(client)) return null;", response_line)
@@ -426,8 +409,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_main_activity_rechecks_lifecycle_for_bundled_and_cached_fast_paths(self):
         source = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "ui" / "MainActivity.java"
+            java_file("ui/MainActivity.java")
         ).read_text(encoding="utf-8")
         start = source.index("private WebResourceResponse interceptAuthenticatedGet")
         end = source.index("private static boolean isListThumbnail", start)
@@ -440,16 +422,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
 
     def test_remote_artwork_decode_has_a_shared_pixel_budget(self):
         decoder = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "ArtworkBitmapDecoder.java"
+            java_file("playback/ArtworkBitmapDecoder.java")
         ).read_text(encoding="utf-8")
         loader = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java"
+            java_file("playback/AuthenticatedBitmapLoader.java")
         ).read_text(encoding="utf-8")
         service = (
-            ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-            "fnaudio" / "client" / "playback" / "PlaybackService.java"
+            java_file("playback/PlaybackService.java")
         ).read_text(encoding="utf-8")
         self.assertIn("MAX_ARTWORK_PIXELS = 4L * 1024L * 1024L", decoder)
         self.assertIn("bounds.inJustDecodeBounds = true", decoder)
@@ -463,74 +442,73 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertGreaterEqual(source.count("if (isCurrent(requestGeneration)) {"), 2)
 
     def test_restore_advances_engine_epoch_to_isolate_delayed_events(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn('EXTRA_ENGINE_EPOCH, nextCounter(persistedLong(snapshot, "engine_epoch", 0L))', source)
         self.assertIn("private static long nextCounter(long value)", source)
 
     def test_session_identity_rejects_malformed_present_counters(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("Long generation = optionalCounter(data, \"generation\")", source)
         self.assertIn('data.has("generation") && generation == null', source)
         self.assertIn("private static Long optionalCounter(JSONObject data, String key)", source)
 
     def test_queued_state_updates_recheck_session_identity_on_main_thread(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("final long eventGeneration = remoteSessionGeneration", source)
         self.assertGreaterEqual(source.count("remoteSessionStillCurrent(eventGeneration, eventEngineEpoch)"), 2)
         self.assertIn("private boolean remoteSessionStillCurrent(long generation, long engineEpoch)", source)
 
     def test_non_legacy_sessions_require_identity_fields_on_inbound_events(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn('remoteSessionGeneration > 0L && !data.has("generation")', source)
         self.assertIn('remoteEngineEpoch > 0L && !data.has("engine_epoch")', source)
 
     def test_state_version_is_committed_only_after_main_thread_identity_check(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         post = source.index("mainHandler.post(() -> {")
         version_check = source.index("remoteLastStateVersion > 0L && stateVersion < remoteLastStateVersion")
         self.assertGreater(version_check, post)
 
     def test_remote_status_does_not_allow_zero_version_to_regress_confirmed_state(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("remoteLastStateVersion > 0L && stateVersion < remoteLastStateVersion", source)
 
     def test_identity_numbers_must_be_integral(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("numeric != Math.rint(numeric)", source)
         self.assertIn("(data.has(\"generation\") && generation == null)", source)
 
     def test_cancelled_remote_requests_are_not_logged_as_network_failures(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertGreaterEqual(source.count("call.isCanceled()"), 2)
         self.assertIn("remote_event_stream ended: cancelled", source)
 
     def test_remote_sse_line_reader_does_not_discard_a_coalesced_read_tail(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         reader = source[source.index("private static String readBoundedLine("):source.index("private void onRemoteEventStreamEnded", source.index("private static String readBoundedLine("))]
         self.assertIn("reader.read(character, 0, 1)", reader)
         self.assertNotIn("reader.read(buffer)", reader)
         self.assertIn("if (count == 0) continue;", reader)
 
     def test_restore_reports_activation_rejection_instead_of_false_ready(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("private boolean enableRemoteMode(Intent intent)", source)
         self.assertIn("remote_session_restore failed: activation_rejected", source)
 
     def test_remote_stop_command_is_deduplicated_until_confirmation(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "RemotePlaybackPlayer.java").read_text(encoding="utf-8")
+        source = (java_file("playback/RemotePlaybackPlayer.java")).read_text(encoding="utf-8")
         self.assertIn("private boolean pendingStop", source)
         self.assertIn("if (pendingStop) return Futures.immediateVoidFuture();", source)
         self.assertIn('else if ("stop".equals(action) && pendingStopToken == requestToken) pendingStop = false;', source)
         self.assertIn("private long pendingStopToken", source)
         self.assertNotIn("if (!playing) pendingStop = false;", source)
-        service = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        service = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         confirmed = service[service.index("if (success && applied) {"):service.index("} else if (success)")]
         self.assertIn('if ("stop".equals(action))', confirmed)
         self.assertIn("clearPendingCommandIfCurrent(", confirmed)
 
     def test_remote_media_item_seek_loads_the_requested_queue_item(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "RemotePlaybackPlayer.java").read_text(encoding="utf-8")
+        source = (java_file("playback/RemotePlaybackPlayer.java")).read_text(encoding="utf-8")
         self.assertIn('commandHandler.onRemoteCommand("load", Math.max(0L, positionMs), playlist.get(nextIndex).mediaId, pendingSeekToken);', source)
         self.assertIn("pendingSeekIndex", source)
         self.assertIn("pendingSeekPositionMs", source)
@@ -540,19 +518,19 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('String action = nextIndex > currentIndex ? "next" : "previous";', source)
 
     def test_destroyed_playback_service_rejects_late_remote_command_results(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("private boolean remoteCommandStillCurrent(String targetId, long generation, long engineEpoch)", source)
         self.assertIn("return !destroyed && targetId != null && targetId.equals(remoteTargetId)", source)
 
     def test_rejected_remote_command_clears_its_pending_ticket(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         unavailable = source[source.index('remote_command rejected: session_unavailable'):source.index('final String commandTargetId')]
         self.assertIn("clearPendingCommandIfCurrent(", unavailable)
         payload = source[source.index('} catch (Exception ignored) {', source.index('final String commandTargetId')):source.index('Request request = authenticatedRequest')]
         self.assertIn("clearPendingCommandIfCurrent(", payload)
 
     def test_native_queue_rejects_non_http_media_and_bounds_metadata(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "web" / "NativePlaybackBridge.java").read_text(encoding="utf-8")
+        source = (java_file("web/NativePlaybackBridge.java")).read_text(encoding="utf-8")
         self.assertIn("private static boolean isHttpUri(String value)", source)
         self.assertIn("!isHttpUri(uri)", source)
         self.assertIn("MAX_MEDIA_TEXT_LENGTH", source)
@@ -565,10 +543,8 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("row.optString(\"id\")", source)
 
     def test_media_authentication_is_scoped_per_network_request(self):
-        service = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                   "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
-        factory = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                   "fnaudio" / "client" / "network" / "HttpClientFactory.java").read_text(encoding="utf-8")
+        service = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
+        factory = (java_file("network/HttpClientFactory.java")).read_text(encoding="utf-8")
         self.assertIn("HttpClientFactory.createMediaClient(this, profile)", service)
         self.assertNotIn("dataSourceFactory.setDefaultRequestProperties(headers)", service)
         self.assertIn("builder.addNetworkInterceptor", factory)
@@ -578,7 +554,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn('.removeHeader("Cookie")', factory)
 
     def test_fallback_artwork_is_serialized_and_staged_before_replacement(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "web" / "NativePlaybackBridge.java").read_text(encoding="utf-8")
+        source = (java_file("web/NativePlaybackBridge.java")).read_text(encoding="utf-8")
         method = source[source.index("private static Uri createFallbackArtworkUri"):source.index("private static int repeatMode")]
         self.assertIn("FALLBACK_ARTWORK_LOCK", source)
         self.assertIn("synchronized (FALLBACK_ARTWORK_LOCK)", method)
@@ -587,7 +563,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("new FileOutputStream(file)", method)
 
     def test_fallback_artwork_validates_existing_files_and_handles_generation_failure(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "web" / "NativePlaybackBridge.java").read_text(encoding="utf-8")
+        source = (java_file("web/NativePlaybackBridge.java")).read_text(encoding="utf-8")
         method = source[source.index("private static Uri createFallbackArtworkUri"):source.index("private static int repeatMode")]
         self.assertIn("if (!isUsableFallbackArtwork(file))", method)
         self.assertIn("BitmapFactory.Options options", method)
@@ -597,8 +573,8 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("catch (OutOfMemoryError | IOException | RuntimeException ignored)", method)
 
     def test_profile_and_relay_config_use_strict_json_field_types(self):
-        profile = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "data" / "ConnectionProfile.java").read_text(encoding="utf-8")
-        relay = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java").read_text(encoding="utf-8")
+        profile = (java_file("data/ConnectionProfile.java")).read_text(encoding="utf-8")
+        relay = (java_file("network/FnConnectRelayConfigClient.java")).read_text(encoding="utf-8")
         self.assertIn("private static String stringField(JSONObject object, String key)", profile)
         self.assertIn("private static int intField(JSONObject object, String key, int fallback)", profile)
         self.assertIn("numeric != Math.rint(numeric)", profile)
@@ -608,8 +584,8 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('server.optString("ip")', relay)
 
     def test_auth_status_and_profile_booleans_do_not_coerce_json_values(self):
-        auth = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnOsAuthClient.java").read_text(encoding="utf-8")
-        profile = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "data" / "ConnectionProfile.java").read_text(encoding="utf-8")
+        auth = (java_file("network/FnOsAuthClient.java")).read_text(encoding="utf-8")
+        profile = (java_file("data/ConnectionProfile.java")).read_text(encoding="utf-8")
         self.assertIn("booleanField(payload, \"success\")", auth)
         self.assertIn("intField(payload, \"code\", -1)", auth)
         self.assertNotIn('payload.optInt("code", -1)', auth)
@@ -617,7 +593,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("booleanField(json, \"fnConnectRelay\", false)", profile)
 
     def test_persisted_remote_session_fields_are_type_checked(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn('persistedInt(snapshot, "schema", 0)', source)
         self.assertIn('persistedLong(snapshot, "saved_at_ms", 0L)', source)
         self.assertIn('persistedBoolean(snapshot, "playing", false)', source)
@@ -625,7 +601,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('snapshot.optInt("schema", 0)', source)
 
     def test_remote_session_target_identity_is_bounded_at_service_entry(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_REMOTE_TARGET_ID_CHARS = 256", source)
         self.assertIn("MAX_REMOTE_TARGET_NAME_CHARS = 512", source)
         self.assertIn("boundedIdentity(safeStringExtra(intent, EXTRA_TARGET_ID), MAX_REMOTE_TARGET_ID_CHARS)", source)
@@ -633,7 +609,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("private static String boundedIdentity(@Nullable String value, int maxChars)", source)
 
     def test_fn_connect_resolver_does_not_coerce_hosts_or_ports(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("Object item = ((JSONArray) value).opt(i);", source)
         self.assertIn("if (!(item instanceof String)) continue;", source)
         self.assertIn("private static int intField(JSONObject object, String key, int fallback)", source)
@@ -641,7 +617,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('object.optInt(first, object.optInt(second, fallback))', source)
 
     def test_remote_playback_state_rejects_coerced_position_and_identity_fields(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn('secondsField(position, "rel_seconds", 0L)', source)
         self.assertIn('secondsField(core, "position", 0L)', source)
         self.assertIn('booleanField(core, "playing", false)', source)
@@ -649,8 +625,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('core.optDouble("position", 0d)', source)
 
     def test_remote_service_reuses_fn_connect_web_session_cookie(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         start = source.index("private Request.Builder authenticatedRequest")
         end = source.index("private List<MediaItem> parseRemoteItems", start)
         block = source[start:end]
@@ -659,18 +634,17 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("CookieManager.getInstance().getCookie(url)", block)
         self.assertIn('request.header("Cookie", cookie)', block)
 
-        loader = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "AuthenticatedBitmapLoader.java").read_text(encoding="utf-8")
+        loader = (java_file("playback/AuthenticatedBitmapLoader.java")).read_text(encoding="utf-8")
         self.assertIn("import android.webkit.CookieManager;", loader)
         self.assertIn("!profile.webSession && !profile.token.isEmpty()", loader)
         self.assertIn("CookieManager.getInstance().getCookie(uri.toString())", loader)
         self.assertIn("(!profile.webSession && profile.token.isEmpty())", loader)
 
     def test_remaining_android_json_boundaries_reject_object_string_coercion(self):
-        tpps = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "TppsTunnel.java").read_text(encoding="utf-8")
-        store = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "data" / "SecureProfileStore.java").read_text(encoding="utf-8")
-        service = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
-        activity = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        tpps = (java_file("network/TppsTunnel.java")).read_text(encoding="utf-8")
+        store = (java_file("data/SecureProfileStore.java")).read_text(encoding="utf-8")
+        service = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
+        activity = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn('stringField(config, "visit_server")', tpps)
         self.assertIn('booleanField(applied, "ok", false)', tpps)
         self.assertIn('stringField(state, "activeId")', store)
@@ -678,8 +652,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn('stringField(core, "command_ticket")', service)
 
     def test_controller_reconnect_releases_old_session_before_new_connection(self):
-        activity = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                    "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        activity = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         reconnect = activity[activity.index("private void connectMediaController()"):activity.index("private void injectNativeEnvironment()")]
         self.assertIn("pendingControllerCommands.clear();", reconnect)
         self.assertIn("MediaController.releaseFuture(controllerFuture);", reconnect)
@@ -687,8 +660,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertLess(reconnect.index("mediaController.release();"), reconnect.index("new MediaController.Builder"))
 
     def test_native_http_response_headers_are_bounded_and_filtered(self):
-        activity = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                    "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        activity = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_NATIVE_HTTP_RESPONSE_HEADER_COUNT", activity)
         self.assertIn("MAX_NATIVE_HTTP_RESPONSE_HEADERS_BYTES", activity)
         self.assertIn("MAX_NATIVE_HTTP_RESPONSE_HEADER_VALUE_CHARS", activity)
@@ -698,7 +670,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn('headers.optString(name, "")', activity)
 
     def test_relay_config_bounds_individual_native_config_fields(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectRelayConfigClient.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_TOKEN_CHARS = 4096", source)
         self.assertIn("MAX_SECRET_CHARS = 4096", source)
         self.assertIn("MAX_HOST_CHARS = 255", source)
@@ -707,7 +679,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("protocol.length() > MAX_PROTOCOL_CHARS", source)
 
     def test_relay_config_rejects_unsafe_native_server_host_syntax(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectRelayConfigClient.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectRelayConfigClient.java")).read_text(encoding="utf-8")
         validation = source[source.index("if (token.isEmpty()"):source.index("JSONObject result", source.index("if (token.isEmpty()"))]
         helper = source[source.index("private static boolean safeHost"):source.index("private static int intField", source.index("private static boolean safeHost"))]
         self.assertIn("!safeHost(host)", validation)
@@ -717,21 +689,21 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("Character.isWhitespace", helper)
 
     def test_fnos_auth_bounds_websocket_json_and_extracted_text(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnOsAuthClient.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnOsAuthClient.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_AUTH_MESSAGE_CHARS = 256 * 1024", source)
         self.assertIn("MAX_AUTH_VALUE_CHARS = 16 * 1024", source)
         self.assertIn("text == null || text.length() > MAX_AUTH_MESSAGE_CHARS", source)
         self.assertIn("text.length() <= MAX_AUTH_VALUE_CHARS", source)
 
     def test_fn_connect_resolver_bounds_published_host_candidates(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_HOSTS_PER_FAMILY = 64", source)
         self.assertIn("MAX_HOST_CHARS = 255", source)
         self.assertIn("hosts.size() >= MAX_HOSTS_PER_FAMILY", source)
         self.assertIn("host.length() <= MAX_HOST_CHARS", source)
 
     def test_fn_connect_direct_fallback_reads_nested_network_addresses(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnConnectResolver.java").read_text(encoding="utf-8")
+        source = (java_file("network/FnConnectResolver.java")).read_text(encoding="utf-8")
         fallback = source[source.index("private ConnectionProfile fallback("):source.index("private ConnectionProfile firstPublished(")]
         self.assertIn('JSONObject network = data.optJSONObject("network");', fallback)
         self.assertIn('collect(ipv6Hosts, network, "publicIpv6", "publicIPv6", "ipv6", "public_ipv6");', fallback)
@@ -747,7 +719,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertEqual([], remaining)
 
     def test_remote_queue_bounds_items_metadata_duration_and_artwork_scheme(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_REMOTE_QUEUE_ITEMS", source)
         self.assertIn("Math.min(array.length(), MAX_REMOTE_QUEUE_ITEMS)", source)
         self.assertIn("MAX_REMOTE_QUEUE_JSON_CHARS", source)
@@ -763,14 +735,13 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("port >= 1 && port <= 65535", source)
 
     def test_main_activity_bounds_commands_waiting_for_media_controller(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("MAX_PENDING_CONTROLLER_COMMANDS", source)
         self.assertIn("pendingControllerCommands.size() >= MAX_PENDING_CONTROLLER_COMMANDS", source)
         self.assertIn("pendingControllerCommands.removeFirst()", source)
 
     def test_main_activity_releases_connected_media_controller_on_destroy(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         start = source.index("protected void onDestroy()")
         end = source.index("super.onDestroy()", start)
         block = source[start:end]
@@ -778,18 +749,17 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("mediaController.release()", block)
 
     def test_native_playback_commands_do_not_create_an_unbounded_outer_main_queue(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "web" / "NativePlaybackBridge.java").read_text(encoding="utf-8")
+        source = (java_file("web/NativePlaybackBridge.java")).read_text(encoding="utf-8")
         self.assertIn("provider.dispatchWhenReady", source)
         self.assertNotIn("mainHandler.post", source)
 
     def test_https_webview_disallows_mixed_content(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("WebSettings.MIXED_CONTENT_NEVER_ALLOW", source)
         self.assertNotIn("WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE", source)
 
     def test_webview_self_signed_certificate_override_is_scoped_to_the_profile_origin(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         start = source.index("public void onReceivedSslError")
         end = source.index("        });", start)
         block = source[start:end]
@@ -797,26 +767,25 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("profile.host.equalsIgnoreCase(Uri.parse(error.getUrl()).getHost())", block)
 
     def test_command_core_confirmation_applies_playing_state(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn('core.has("playing")', source)
         self.assertIn("remotePlayer.updateStatus(index, positionMs, durationMs, playing)", source)
 
     def test_fn_connect_accepts_only_https_for_allowed_hosts(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "FnConnectActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/FnConnectActivity.java")).read_text(encoding="utf-8")
         self.assertIn('!"https".equalsIgnoreCase(uri.getScheme())', source)
         self.assertIn("isAllowedFnConnectUri(uri)", source)
         self.assertIn("shouldOverrideUrlLoading(WebView view, WebResourceRequest request)", source)
         self.assertIn("request == null || !isAllowedFnConnectUri(request.getUrl())", source)
 
     def test_main_activity_never_treats_another_scheme_or_default_port_as_same_server(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         self.assertIn("return sameProfileOrigin(profile, uri);", source)
         self.assertIn("int actualPort = uri.getPort() < 0 ? 443 : uri.getPort();", source)
         self.assertIn("int actualPort = uri.getPort() < 0 ? defaultPort : uri.getPort();", source)
 
     def test_main_activity_does_not_forward_a_page_supplied_cgi_route_header(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
+        source = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
         intercept_start = source.index("private WebResourceResponse interceptAuthenticatedGet")
         bridge_start = source.index("public void requestJson", intercept_start)
         bridge_end = source.index("public void rejectRequestJson", bridge_start)
@@ -826,8 +795,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn('lower.equals("x-fnaudio-path")', bridge)
 
     def test_remote_player_keeps_pending_mode_requests_across_stale_server_snapshots(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "RemotePlaybackPlayer.java").read_text(encoding="utf-8")
+        source = (java_file("playback/RemotePlaybackPlayer.java")).read_text(encoding="utf-8")
         start = source.index("public void updateModes")
         end = source.index("public void clearPendingCommand", start)
         block = source[start:end]
@@ -837,8 +805,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("this.requestedShuffle = shuffle;", block)
 
     def test_remote_player_stop_cancels_pending_seek_projection(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "RemotePlaybackPlayer.java").read_text(encoding="utf-8")
+        source = (java_file("playback/RemotePlaybackPlayer.java")).read_text(encoding="utf-8")
         start = source.index("protected ListenableFuture<?> handleStop()")
         end = source.index("protected ListenableFuture<?> handleSeek", start)
         block = source[start:end]
@@ -846,8 +813,7 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertIn("pendingSeekPositionMs = null;", block)
 
     def test_playback_service_type_checks_intent_extras(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         self.assertIn("private static int safeIntExtra", source)
         self.assertIn("private static long safeLongExtra", source)
         self.assertIn("private static boolean safeBooleanExtra", source)
@@ -858,20 +824,16 @@ class AndroidTppsLifecycleTests(unittest.TestCase):
         self.assertNotIn("intent.getStringExtra(EXTRA_TARGET_ID", source)
 
     def test_exported_android_entrypoints_type_check_intent_extras(self):
-        main = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                "fnaudio" / "client" / "ui" / "MainActivity.java").read_text(encoding="utf-8")
-        login = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                 "fnaudio" / "client" / "ui" / "LoginActivity.java").read_text(encoding="utf-8")
-        fnconnect = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                     "fnaudio" / "client" / "ui" / "FnConnectActivity.java").read_text(encoding="utf-8")
+        main = (java_file("ui/MainActivity.java")).read_text(encoding="utf-8")
+        login = (java_file("ui/LoginActivity.java")).read_text(encoding="utf-8")
+        fnconnect = (java_file("ui/FnConnectActivity.java")).read_text(encoding="utf-8")
         self.assertIn("safeStringExtra(getIntent(), EXTRA_PROFILE_ID)", main)
         self.assertIn("safeBooleanExtra(getIntent(), EXTRA_SKIP_AUTO_RESUME, false)", login)
         self.assertIn("safeStringExtra(data, ConnectionHistoryActivity.EXTRA_PROFILE_ID)", login)
         self.assertIn("safeStringExtra(getIntent(), EXTRA_FN_ID)", fnconnect)
 
     def test_present_malformed_session_counter_is_not_downgraded_to_zero(self):
-        source = (ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "playback" / "PlaybackService.java").read_text(encoding="utf-8")
+        source = (java_file("playback/PlaybackService.java")).read_text(encoding="utf-8")
         start = source.index("private static Long intentCounter")
         end = source.index("private static int safeIntExtra", start)
         block = source[start:end]

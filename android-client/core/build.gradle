@@ -1,0 +1,36 @@
+plugins {
+    id "com.android.library"
+}
+
+// 手机端与 TV 端共用的网络与会话层。类仍留在原包名（com.fnaudio.client.*）下，
+// 这样 :app 的 import 一行都不用改，只是从"自己编译"变成"依赖 :core 编译"。
+def appVersionName = rootProject.file("../VERSION").text.trim()
+
+android {
+    namespace "com.fnaudio.client.core"
+    compileSdk 36
+
+    defaultConfig {
+        minSdk 23
+        // AuthDiagnostics 报告里要带版本号；库模块的 BuildConfig 默认没有这两个字段，
+        // 由这里补上，取值与 :app / :tv 保持一致（发布脚本会校验三处 versionName）。
+        buildConfigField "String", "VERSION_NAME", "\"${appVersionName}\""
+        buildConfigField "int", "VERSION_CODE", "442"
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    api "com.squareup.okhttp3:okhttp:4.12.0"
+    api "androidx.annotation:annotation:1.9.1"
+    api "androidx.media3:media3-exoplayer:1.10.1"
+    api "androidx.media3:media3-datasource-okhttp:1.10.1"
+}

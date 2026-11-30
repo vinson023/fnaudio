@@ -179,12 +179,17 @@ if (!resolver.includes("client.dispatcher().executorService().shutdown()")
     || !resolver.includes("public void close()")) {
   throw new Error("FN Connect resolver must shut down its OkHttp executor when the owner Activity is destroyed");
 }
-const historyActivity = fs.readFileSync(path.join(
-  __dirname, "..", "..", "android-client", "app", "src", "main", "java", "com", "fnaudio", "client", "ui", "ConnectionHistoryActivity.java"
-), "utf8");
-const connectionProfile = fs.readFileSync(path.join(
-  __dirname, "..", "..", "android-client", "app", "src", "main", "java", "com", "fnaudio", "client", "data", "ConnectionProfile.java"
-), "utf8");
+// R641: Android sources now live in :app, :core or :tv; a file that moves between
+// modules must not silently stop being checked.
+function androidSource(relative) {
+  for (const module of ["app", "core", "tv"]) {
+    const candidate = path.join(__dirname, "..", "..", "android-client", module, "src", "main", "java", relative);
+    if (fs.existsSync(candidate)) return fs.readFileSync(candidate, "utf8");
+  }
+  throw new Error("no Android module carries " + relative);
+}
+const historyActivity = androidSource("com/fnaudio/client/ui/ConnectionHistoryActivity.java");
+const connectionProfile = androidSource("com/fnaudio/client/data/ConnectionProfile.java");
 if (/setPauseAtEndOfMediaItems\(\s*true\s*\)/.test(playbackService)) {
   throw new Error("setPauseAtEndOfMediaItems(true) would stop ExoPlayer from chaining queue items seamlessly");
 }

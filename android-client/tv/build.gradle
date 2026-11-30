@@ -1,0 +1,71 @@
+plugins {
+    id "com.android.application"
+    id "org.jetbrains.kotlin.plugin.compose"
+}
+
+def releaseStoreFile = project.findProperty("fnaudioReleaseStoreFile") ?: System.getenv("FNAUDIO_RELEASE_STORE_FILE")
+def releaseStorePassword = project.findProperty("fnaudioReleaseStorePassword") ?: System.getenv("FNAUDIO_RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = project.findProperty("fnaudioReleaseKeyAlias") ?: System.getenv("FNAUDIO_RELEASE_KEY_ALIAS")
+def releaseKeyPassword = project.findProperty("fnaudioReleaseKeyPassword") ?: System.getenv("FNAUDIO_RELEASE_KEY_PASSWORD")
+def appVersionName = rootProject.file("../VERSION").text.trim()
+def hasReleaseSigning = releaseStoreFile && releaseStorePassword && releaseKeyAlias && releaseKeyPassword
+
+android {
+    namespace "com.fnaudio.client.tvapp"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "com.fnaudio.client.tv"
+        minSdk 23
+        targetSdk 36
+        versionCode 442
+        versionName appVersionName
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile file(releaseStoreFile)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+        }
+    }
+
+    buildFeatures {
+        compose true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+}
+
+dependencies {
+    implementation project(":core")
+    implementation "androidx.activity:activity-compose:1.9.3"
+    implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7"
+    implementation "androidx.lifecycle:lifecycle-runtime-compose:2.8.7"
+    implementation "androidx.navigation:navigation-compose:2.8.3"
+    implementation "androidx.tv:tv-material:1.0.1"
+    implementation "androidx.compose.ui:ui:1.6.8"
+    implementation "androidx.compose.foundation:foundation:1.6.8"
+    implementation "androidx.compose.material:material-icons-extended:1.6.8"
+    implementation "io.coil-kt:coil-compose:2.5.0"
+    implementation "androidx.media3:media3-exoplayer:1.10.1"
+    implementation "androidx.media3:media3-datasource-okhttp:1.10.1"
+    implementation "androidx.media3:media3-session:1.10.1"
+    implementation "com.squareup.okhttp3:okhttp:4.12.0"
+}

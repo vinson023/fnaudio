@@ -35,9 +35,16 @@ if (-not $OutputRoot) {
 $destination = Join-Path $OutputRoot $version
 $artifactName = "fnaudio-android-$version-release.apk"
 $artifactPath = Join-Path $destination $artifactName
+# R641: the TV client ships as its own APK (application id suffix .tv); it shares
+# the phone build's signing config and versionName.
+$tvArtifactName = "fnaudio-android-tv-$version-release.apk"
+$tvArtifactPath = Join-Path $destination $tvArtifactName
 $hashPath = Join-Path $destination "ANDROID_SHA256SUMS"
 if ((Test-Path -LiteralPath $artifactPath) -or (Test-Path -LiteralPath $hashPath)) {
     throw "Android release artifact already exists: $artifactPath. Refusing to overwrite a same-version APK."
+}
+if (Test-Path -LiteralPath $tvArtifactPath) {
+    throw "Android TV release artifact already exists: $tvArtifactPath. Refusing to overwrite a same-version APK."
 }
 
 $requiredSigningVariables = @(
@@ -99,7 +106,7 @@ try {
     $previous = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     try {
-        & .\gradlew.bat :app:assembleRelease
+        & .\gradlew.bat :app:assembleRelease :tv:assembleRelease
         $gradleExit = $LASTEXITCODE
     }
     finally {
@@ -147,6 +154,28 @@ catch {
     }
     throw
 }
+$builtTvApk = Join-Path $androidRoot "tv\build\outputs\apk\release\tv-release.apk"
+if (-not (Test-Path -LiteralPath $builtTvApk -PathType Leaf)) {
+    throw "Gradle completed without producing a TV release APK: $builtTvApk"
+}
+& $apksigner verify --verbose --print-certs $builtTvApk
+if ($LASTEXITCODE -ne 0) { throw "TV APK signature verification failed." }
+$tvBadging = & $aapt dump badging $builtTvApk
+if ($LASTEXITCODE -ne 0) { throw "Unable to inspect TV APK manifest." }
+$tvBadgingText = $tvBadging -join "`n"
+if ($tvBadgingText -notmatch "versionName='$([regex]::Escape($version))'") {
+    throw "TV APK versionName does not match VERSION $version."
+}
+if ($tvBadgingText -notmatch "package: name='com\.fnaudio\.client\.tv'") {
+    throw "TV APK must use the com.fnaudio.client.tv application id."
+}
+if ($tvBadgingText -notmatch "leanback-launchable-activity") {
+    throw "TV APK is missing a LEANBACK_LAUNCHER entry."
+}
+Copy-Item -LiteralPath $builtTvApk -Destination $tvArtifactPath
+$tvHash = Get-Sha256Hex -Path $tvArtifactPath
+Add-Content -LiteralPath $hashPath -Value "`n$tvHash  $tvArtifactName" -Encoding ASCII
+
 # Keep the Android evidence separate from the FPK SHA256SUMS contract. Both
 # release types can then live under the same version directory without making
 # either verifier see an ambiguous checksum manifest.
@@ -155,6 +184,8 @@ catch {
     Version = $version
     Artifact = $artifactPath
     SHA256 = $hash
+    TvArtifact = $tvArtifactPath
+    TvSHA256 = $tvHash
     Signed = $true
     Validated = $true
 }

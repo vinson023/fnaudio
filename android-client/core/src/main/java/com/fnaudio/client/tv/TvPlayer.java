@@ -130,6 +130,11 @@ public final class TvPlayer {
         return cursor >= 0 && cursor < queue.size() ? queue.get(cursor) : null;
     }
 
+    /** The underlying player, for a MediaSession that has to own the same instance. */
+    public ExoPlayer exoPlayer() {
+        return player;
+    }
+
     public boolean isPlaying() {
         return player.isPlaying();
     }

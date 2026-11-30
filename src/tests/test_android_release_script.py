@@ -1,25 +1,30 @@
 from pathlib import Path
 import unittest
 
+try:
+    from android_sources import java_file
+except ImportError:
+    from tests.android_sources import java_file
+
 
 class AndroidReleaseScriptTests(unittest.TestCase):
     def test_auth_session_owns_and_cancels_timeout_runnable(self):
         root = Path(__file__).resolve().parents[2]
-        source = (root / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "FnOsAuthClient.java").read_text(encoding="utf-8")
+        source = java_file("network/FnOsAuthClient.java").read_text(encoding="utf-8")
         self.assertIn("private final Runnable timeoutRunnable", source)
         self.assertIn("mainHandler.postDelayed(timeoutRunnable, 20000)", source)
         self.assertGreaterEqual(source.count("mainHandler.removeCallbacks(timeoutRunnable)"), 4)
 
     def test_tpps_tunnel_cancels_pending_ready_poll_on_generation_change(self):
         root = Path(__file__).resolve().parents[2]
-        source = (root / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "TppsTunnel.java").read_text(encoding="utf-8")
+        source = java_file("network/TppsTunnel.java").read_text(encoding="utf-8")
         self.assertIn("private Runnable pendingReadyPoll", source)
         self.assertIn("main.removeCallbacks(pendingReadyPoll)", source)
         self.assertIn("clearReadyPoll();", source)
 
     def test_tpps_tunnel_stops_native_session_on_post_start_failure(self):
         root = Path(__file__).resolve().parents[2]
-        source = (root / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "TppsTunnel.java").read_text(encoding="utf-8")
+        source = java_file("network/TppsTunnel.java").read_text(encoding="utf-8")
         self.assertGreaterEqual(source.count("stopNativeSession();"), 5)
         self.assertGreaterEqual(source.count("activePort = 0;"), 3)
         self.assertGreaterEqual(source.count("activeServerId = \"\";"), 3)
@@ -27,14 +32,13 @@ class AndroidReleaseScriptTests(unittest.TestCase):
 
     def test_tpps_start_snapshots_mutable_config_before_worker_handoff(self):
         root = Path(__file__).resolve().parents[2]
-        source = (root / "android-client" / "app" / "src" / "main" / "java" / "com" /
-                  "fnaudio" / "client" / "network" / "TppsTunnel.java").read_text(encoding="utf-8")
+        source = java_file("network/TppsTunnel.java").read_text(encoding="utf-8")
         self.assertIn("new JSONObject(config.toString())", source)
         self.assertIn("startOnWorker(configSnapshot, requestGeneration, callback)", source)
 
     def test_tpps_ready_and_timeout_paths_recheck_generation(self):
         root = Path(__file__).resolve().parents[2]
-        source = (root / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network" / "TppsTunnel.java").read_text(encoding="utf-8")
+        source = java_file("network/TppsTunnel.java").read_text(encoding="utf-8")
         ready_block = source[source.index('if (Tpps.getConnectStatus() == 1)'):source.index('} catch (Throwable error)', source.index('if (Tpps.getConnectStatus() == 1)'))]
         timeout_block = source[source.index('if (attempt >= 48)'):source.index('Runnable poll =', source.index('if (attempt >= 48)'))]
         self.assertIn('if (!isCurrent(requestGeneration)) return;', ready_block)

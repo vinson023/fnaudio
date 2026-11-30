@@ -17,8 +17,8 @@ android {
         applicationId "com.fnaudio.client"
         minSdk 23
         targetSdk 36
-        versionCode 441
-        versionName "0.2.183"
+        versionCode 442
+        versionName "0.2.184"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -164,6 +164,7 @@ tasks.named("preBuild").configure {
 }
 
 dependencies {
+    api project(":core")
     implementation "androidx.activity:activity:1.13.0"
     implementation "androidx.appcompat:appcompat:1.7.1"
     implementation "com.google.android.material:material:1.12.0"

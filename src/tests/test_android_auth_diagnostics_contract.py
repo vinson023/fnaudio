@@ -1,3 +1,7 @@
+try:
+    from android_sources import java_file
+except ImportError:  # 以 tests.* 包名导入时（python -m unittest tests.x）
+    from tests.android_sources import java_file
 """The failure report the user copies must describe the attempt, not leak it.
 
 A copied diagnostic is pasted into a chat window, so it is the one place where a
@@ -10,11 +14,9 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[2]
-NETWORK = ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "network"
-UI = ROOT / "android-client" / "app" / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "ui"
-DIAG = (NETWORK / "AuthDiagnostics.java").read_text(encoding="utf-8")
-AUTH = (NETWORK / "FnOsAuthClient.java").read_text(encoding="utf-8")
-LOGIN = (UI / "LoginActivity.java").read_text(encoding="utf-8")
+DIAG = java_file("network/AuthDiagnostics.java").read_text(encoding="utf-8")
+AUTH = java_file("network/FnOsAuthClient.java").read_text(encoding="utf-8")
+LOGIN = java_file("ui/LoginActivity.java").read_text(encoding="utf-8")
 
 # The report exists and is bounded: a pasted block has to stay readable.
 assert "public static synchronized String report(@Nullable ConnectionProfile profile)" in DIAG

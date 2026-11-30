@@ -266,7 +266,7 @@ public final class FnOsAuthClient {
                 Request.Builder requestBuilder = new Request.Builder()
                         .url(profile.webSocketUrl())
                         .header("Origin", profile.httpOrigin())
-                        .header("User-Agent", "fnAudio-Android/" + com.fnaudio.client.BuildConfig.VERSION_NAME);
+                        .header("User-Agent", "fnAudio-Android/" + com.fnaudio.client.core.BuildConfig.VERSION_NAME);
                 String accessCode = SessionCookies.accessCodeHeader(profile.accessCode);
                 if (!accessCode.isEmpty()) requestBuilder.header("X-Access-Code", accessCode);
                 if (accessCookie != null && !accessCookie.isEmpty()) requestBuilder.header("Cookie", accessCookie);
