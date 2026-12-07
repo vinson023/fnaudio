@@ -96,6 +96,11 @@ if (-not $apksigner -or -not $aapt) {
     throw "Android build-tools with apksigner.bat and aapt.exe are required."
 }
 
+# Every ABI that is supposed to carry the relay. :core ships arm64-v8a plus
+# armeabi-v7a, so a 32-bit box can relay too; a package missing one of these
+# silently loses FN Connect on the devices that need it.
+$relayAbis = @("arm64-v8a", "armeabi-v7a")
+
 function Assert-ApkCarriesRelayLibrary {
     param(
         [Parameter(Mandatory = $true)][string]$ApkPath,
@@ -108,8 +113,11 @@ function Assert-ApkCarriesRelayLibrary {
     # R641 to R645 without anyone noticing. Look inside the finished APK instead.
     $entries = & $aapt list $ApkPath
     if ($LASTEXITCODE -ne 0) { throw "Unable to list $Label APK entries." }
-    if (($entries -join "`n") -notmatch "lib/arm64-v8a/libgojni\.so") {
-        throw "$Label APK does not carry lib/arm64-v8a/libgojni.so; FN Connect would fail to load the relay runtime."
+    $entriesText = $entries -join "`n"
+    foreach ($abi in $relayAbis) {
+        if ($entriesText -notmatch "lib/$abi/libgojni\.so") {
+            throw "$Label APK does not carry lib/$abi/libgojni.so; FN Connect would fail to load the relay runtime on that ABI."
+        }
     }
 }
 

@@ -20,7 +20,7 @@ The retirement fails in five ways, so all five are pinned here:
 * the relay runtime is stranded in one module -- ``go/Seq`` lives in ``:core``
   and calls ``System.loadLibrary("gojni")``, so a ``libgojni.so`` left behind in
   ``:app`` (or copied into ``:tv``) either drops FN Connect from the television
-  package or ships 11 MB twice;
+  package or ships the same 11 MB twice per ABI;
 * the release script stops shipping or stops verifying the television APK.
 """
 
@@ -185,8 +185,17 @@ class AndroidTvPackagingTests(unittest.TestCase):
             "the gomobile runtime belongs to :core -- it is core/src/main/java/go/Seq.java that "
             "calls System.loadLibrary(\"gojni\")",
         )
-        # One copy, in the module that loads it.  A copy under :app or :tv would
-        # ship the same 11 MB twice and drift on the next library upgrade.
+        # R647: the 32-bit library ships too, so a 32-bit box can relay.  It is
+        # the same gomobile build as the arm64 one (31 identical JNI entry
+        # points), merely taken from the retired tvArm32 source set.
+        self.assertTrue(
+            (ANDROID_ROOT / "core" / "src" / "main" / "jniLibs" / "armeabi-v7a" /
+             "libgojni.so").is_file(),
+            "a 32-bit box is a supported television target, so :core carries the armeabi-v7a "
+            "relay library as well",
+        )
+        # One copy per ABI, in the module that loads it.  A copy under :app or
+        # :tv would ship the same 11 MB twice and drift on the next upgrade.
         for stray in list((APP_ROOT / "src").rglob("*.so")) + list((TV_ROOT / "src").rglob("*.so")):
             with self.subTest(stray=stray.relative_to(REPO_ROOT).as_posix()):
                 self.fail("native library duplicated outside :core: %s" % stray)
@@ -200,9 +209,11 @@ class AndroidTvPackagingTests(unittest.TestCase):
                 # loading model is decided here and must match on both sides.
                 self.assertIn("jniLibs.useLegacyPackaging = true", gradle_text)
         # The failure mode is invisible until a device tries to relay, so the
-        # release script has to look inside the finished APKs.
+        # release script has to look inside the finished APKs -- for every ABI
+        # that is supposed to be there.
         script = RELEASE_SCRIPT.read_text(encoding="utf-8")
-        self.assertIn("lib/arm64-v8a/libgojni\\.so", script)
+        self.assertIn('$relayAbis = @("arm64-v8a", "armeabi-v7a")', script)
+        self.assertIn("lib/$abi/libgojni\\.so", script)
         self.assertEqual(
             script.count("Assert-ApkCarriesRelayLibrary"), 3,
             "the helper is defined once and called for both the phone and the television APK",

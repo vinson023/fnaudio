@@ -72,7 +72,7 @@ $env:FNAUDIO_RELEASE_KEY_PASSWORD = '...'
 - 页面：抽屉 + `NavHost`（首页／浏览／搜索／设置／专辑／艺术家／创作者／正在播放／歌词），登录、令牌过期补密码（`ReauthScreen`）与首次连接都在电视自己的界面里完成。
 - 播放：`TvPlayer`（`core` 模块）在进程内持 `ExoPlayer`，随机语义与服务器 `next_track()` 对齐；APE／CUE 切片等格式走 `TvApi.mediaUrl()` 的转码路由。
 - 数据：`TvApi` 与 `TvPlayer` 仍是 `:core` 里的共享类（手机与电视都依赖），没有电视专属拷贝。
-- 中继：`libgojni.so`（FN Connect 的 Go 运行时）R646 起挂在 `core/src/main/jniLibs/arm64-v8a/`——加载它的 `go/Seq.java` 与建隧道的 `TppsTunnel` 都在 `:core`，两个包都从 AAR 里合并这一份，所以电视端第一次能和手机一样走远程中继。ABI 目前只有 `arm64-v8a`：32 位盒子仍没有对应库，只能局域网直连（旧的 `tvArm32` 副本在 `_external/archive/tv-old-jnilibs/`，未入库）。发版脚本会用 `aapt list` 检查两个 APK 里确实有 `lib/arm64-v8a/libgojni.so`——缺这个库不会编译失败、不会安装失败，只在用户点「远程」时 `UnsatisfiedLinkError`。
+- 中继：`libgojni.so`（FN Connect 的 Go 运行时）R646 起挂在 `core/src/main/jniLibs/`——加载它的 `go/Seq.java` 与建隧道的 `TppsTunnel` 都在 `:core`，两个包都从 AAR 里合并这一份，所以电视端第一次能和手机一样走远程中继。ABI 有两个：`arm64-v8a`（12.0 MB）与 `armeabi-v7a`（11.6 MB，取自下线的 `tvArm32`，与 64 位那份同代、31 个 JNI 导出名逐个相同），32 位盒子也能走中继；两者都会进两个 APK，手机包因此变大。发版脚本会用 `aapt list` 检查两个 APK 里两个 ABI 的 `libgojni.so` 都在——缺这个库不会编译失败、不会安装失败，只在用户点「远程」时 `UnsatisfiedLinkError`。
 
 构建与本地验收：
 
