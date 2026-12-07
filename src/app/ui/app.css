@@ -413,8 +413,14 @@ dialog{width:min(520px,calc(100vw - 30px));padding:22px;background:var(--ui-surf
   .cover{width:44px!important;height:44px!important;flex-basis:44px!important}
   .transport{min-width:168px!important;gap:6px!important}
   .player-button{width:36px!important;height:36px!important}
-  .player-actions #deviceBtn,.player-actions #lyricsBtn,.player-actions #favoriteCurrentBtn,.player-actions #repeatBtn,.player-actions #shuffleBtn,.player-actions #queueBtn,.player-actions #volumeBtn{width:34px!important;height:34px!important;min-width:34px!important;flex-basis:34px!important}
-  .volume-control{width:34px!important;height:34px!important;flex-basis:34px!important}
+  /* R644: this block used to pin the action buttons to 34px and the
+   * `.volume-control` wrapper to the same 34px.  The final normalization below
+   * (`@media(min-width:761px)`) then raised every button to 36px but nobody
+   * raised the wrapper, so the volume button stuck 2px out of its own box and
+   * `.player-actions` scrollWidth stayed 2px wider than its column on every
+   * width from 761 to 1180.  The dead 34px button rule went too: it could never
+   * win against the later one, and keeping it made the wrapper look consistent
+   * with a size nothing rendered at. */
 }
 
 /* Keep the pagination strip inside the library viewport above the fixed player. */

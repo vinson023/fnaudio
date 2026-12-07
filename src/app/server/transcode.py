@@ -46,6 +46,45 @@ CACHE_TTL_SECONDS = 2 * 24 * 60 * 60
 CACHE_CLEANUP_INTERVAL = 6 * 60 * 60
 MAX_TRANSCODE_STDERR_BYTES = 64 * 1024
 
+# Every artifact this module may leave in the cache directory, in one table.
+# The writers above pick the name and the pruner below decides what it may
+# evict, so a mode added to only one side is invisible to both the age sweep
+# and the byte cap. That is exactly what happened to the DLNA gain FLACs (R632)
+# and the DSD->PCM FLACs (R634): one album's DSD could leave several gigabytes
+# that no sweep would ever reclaim, until `cache_min_free_bytes` failed with
+# stale cache still sitting next to the new job.
+TRANSCODE_CACHE_SUFFIXES = (
+    ".mp3",
+    ".dsd-96k-24bit.wav",
+    ".cue-segment.flac",
+    ".ape-source.flac",
+)
+TRANSCODE_CACHE_NAME_PATTERNS = (
+    re.compile(r"\.dsd-\d+k-24bit\.flac$"),
+    re.compile(r"\.gain-\d{1,3}\.flac$"),
+)
+
+
+def transcode_cache_artifact(name):
+    """True when *name* is a file this module wrote into the transcode cache.
+
+    Keep this in step with every `target = os.path.join(cache_dir, ...)` above;
+    `test_every_writer_output_is_a_prunable_artifact` walks the real target
+    builder so a new mode fails the gate instead of filling the disk.
+    """
+    lowered = str(name or "").lower()
+    if not lowered:
+        return False
+    if lowered.endswith(TRANSCODE_CACHE_SUFFIXES):
+        return True
+    return any(pattern.search(lowered) for pattern in TRANSCODE_CACHE_NAME_PATTERNS)
+
+
+def transcode_cache_temp_name(name):
+    """A partially written artifact (`<target>.tmp.<rand>`), never a finished one."""
+    lowered = str(name or "").lower()
+    return ".tmp." in lowered and lowered.endswith((".mp3", ".wav", ".flac"))
+
 
 class TranscodeError(RuntimeError):
     """A transcode failure that carries a classification.
@@ -665,6 +704,9 @@ def transcode_cache_target(item, config, mode="mp3"):
         return os.path.join(cache_dir, "%s.dsd-%dk-24bit.flac" % (stem, rate // 1000)), "audio/flac"
     if mode == "dsd_wav":
         return os.path.join(cache_dir, stem + ".dsd-96k-24bit.wav"), "audio/wav"
+    gain_percent = parse_gain_mode(mode)
+    if gain_percent:
+        return os.path.join(cache_dir, "%s.gain-%03d.flac" % (stem, gain_percent)), "audio/flac"
     if mode == "cue_flac":
         return os.path.join(cache_dir, stem + ".cue-segment.flac"), "audio/flac"
     if mode == "ape_flac":
@@ -807,7 +849,9 @@ def prune_transcode_cache(config, max_age_seconds=CACHE_TTL_SECONDS):
     candidates = []
     with TRANSCODE_LOCK:
         active_stems = {
-            _cache_item_stem({"id": key.split(":", 1)[-1]})
+            # Job keys are `<mode>:<stem>`, and a mode may itself carry a colon
+            # (`gain_flac:80`), so the stem is the last segment, not the second.
+            _cache_item_stem({"id": key.rsplit(":", 1)[-1]})
             for key in TRANSCODE_JOBS
         }
         active_paths = set(_ACTIVE_TRANSCODE_PATHS)
@@ -819,11 +863,11 @@ def prune_transcode_cache(config, max_age_seconds=CACHE_TTL_SECONDS):
         return removed
     for name in names:
         lower_name = name.lower()
-        is_transcode = lower_name.endswith((".mp3", ".dsd-96k-24bit.wav", ".cue-segment.flac", ".ape-source.flac"))
+        is_transcode = transcode_cache_artifact(name)
         # R598: a permanent-failure marker belongs to the cache entry it sits next
         # to, so it ages out with it instead of accumulating forever.
         is_marker = lower_name.endswith(".failed")
-        is_transcode_temp = ".tmp." in lower_name and lower_name.endswith((".mp3", ".wav", ".flac"))
+        is_transcode_temp = transcode_cache_temp_name(name)
         if not is_transcode and not is_transcode_temp and not is_marker:
             continue
         path = os.path.join(cache_dir, name)
@@ -904,6 +948,8 @@ __all__ = [
     "playback_profile",
     "public_access",
     "prune_transcode_cache",
+    "transcode_cache_artifact",
+    "transcode_cache_temp_name",
     "transcode_cache_ready",
     "transcode_cache_target",
     "transcode_command",

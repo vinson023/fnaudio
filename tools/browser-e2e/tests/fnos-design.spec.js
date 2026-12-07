@@ -42,6 +42,13 @@ async function insideViewport(page, selector) {
 async function screenshot(page, info, name) {
   await page.screenshot({path:info.outputPath(name+'.png')});
 }
+// `getComputedStyle().justifyContent` no longer echoes the keyword the sheet
+// declares: Chrome 158 computes `flex-start` on a flex container to its
+// flow-relative equivalent and serializes it as `flow-start` (CSS Box Alignment
+// Level 3).  They are the same alignment, and the geometry assertions in these
+// tests are what actually pin "left-aligned"; this accepts the new spelling
+// instead of silently pinning a browser version.
+const isStartAlignment = value => ['flex-start', 'flow-start', 'start', 'normal'].includes(value);
 
 test('FNOS search field syncs input and clears from either viewport', async ({page}, info) => {
   await load(page, 1440, 900);
@@ -146,7 +153,7 @@ test('FNOS: touch WebViews with a wide CSS viewport retain mobile geometry', asy
     };
   });
     expect(geometry.headerHeight, JSON.stringify(geometry)).toBe('56px');
-  expect(geometry.pagebarJustify, JSON.stringify(geometry)).toBe('flex-start');
+  expect(isStartAlignment(geometry.pagebarJustify), JSON.stringify(geometry)).toBe(true);
   expect(geometry.pagebarTitleLeft).toBeGreaterThan(geometry.pagebarButtonRight);
     await expect(page.locator('.top-actions')).toHaveCount(0);
     await expect(page.locator('.mobile-pagebar')).toBeVisible();
@@ -175,7 +182,7 @@ test('Android WebView class keeps the header left-aligned outside media-query wi
     };
   });
   expect(layout.pagebarDisplay).toBe('flex');
-  expect(layout.pagebarJustify).toBe('flex-start');
+  expect(isStartAlignment(layout.pagebarJustify), layout.pagebarJustify).toBe(true);
   expect(layout.titleTextAlign).toBe('left');
   expect(layout.titleLeft).toBeGreaterThanOrEqual(layout.menuRight);
   expect(layout.topActionsCount).toBe(0);
@@ -478,7 +485,11 @@ test('Player keeps readable transport glyphs when the theme layer is unavailable
     expect(fill, `${name} must take the button colour`).toBe('rgba(255, 255, 255, 0.75)');
   }
   expect(bare.seekAppearance, 'the phone seek must not fall back to the native control').toBe('none');
-  expect(bare.seekHeight).toBe(8);
+  // R594 moved the fingertip band into the base sheet and R636 made the input
+  // paint-only: it is a 38px box whose `::-webkit-slider-runnable-track` draws
+  // the 4px rail.  The old 8px expectation described the pre-R594 input, i.e.
+  // the very fallback this test exists to prevent.
+  expect(bare.seekHeight, 'the phone seek must keep a fingertip-sized hit band').toBeGreaterThanOrEqual(24);
 });
 
 test('A dropped stylesheet request is retried instead of leaving the player half-styled', async ({page}) => {

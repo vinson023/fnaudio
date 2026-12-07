@@ -207,6 +207,62 @@ class TranscodeCacheTests(unittest.TestCase):
                 self.assertTrue(os.path.isfile(os.path.join(root, name)))
             self.assertTrue(os.path.isfile(artwork))
 
+    def test_every_writer_output_is_a_prunable_artifact(self):
+        """A new cache mode must be evictable the day it ships.
+
+        The pruner can only reclaim names it recognises; R632 (DLNA gain) and
+        R634 (DSD->PCM) each added a shape the table did not have, so their
+        FLACs were invisible to both the age sweep and the byte cap. This test
+        walks the real target builder instead of restating the suffixes.
+        """
+        item = {"id": "abc", "path": "source.dsf", "sample_rate": 2822400}
+        modes = ("mp3", "dsd_wav", "dsd_pcm", "cue_flac", "ape_flac", "gain_flac:80", "gain_flac:55")
+        for mode in modes:
+            target, _mime = transcode.transcode_cache_target(item, {"cache_dir": "/cache"}, mode)
+            with self.subTest(mode=mode):
+                self.assertTrue(
+                    transcode.transcode_cache_artifact(os.path.basename(target)),
+                    "%s target %r is not prunable" % (mode, os.path.basename(target)),
+                )
+
+    def test_prune_removes_dsd_pcm_and_gain_artifacts(self):
+        with tempfile.TemporaryDirectory() as root:
+            item = {"id": "abc", "path": os.path.join(root, "source.dsf"), "sample_rate": 2822400}
+            removable = [
+                transcode.transcode_cache_target(item, {"cache_dir": root}, "dsd_pcm")[0],
+                transcode.transcode_cache_target(item, {"cache_dir": root}, "gain_flac:80")[0],
+            ]
+            keep = os.path.join(root, "track.flac")
+            for path in removable + [keep]:
+                with open(path, "wb") as fh:
+                    fh.write(b"x" * 16)
+                os.utime(path, (100, 100))
+
+            removed = prune_transcode_cache({"cache_dir": root}, max_age_seconds=-1)
+
+            self.assertEqual(removed, len(removable))
+            for path in removable:
+                self.assertFalse(os.path.exists(path))
+            self.assertTrue(os.path.isfile(keep))
+
+    def test_prune_keeps_an_in_flight_gain_transcode(self):
+        # Job keys are `<mode>:<stem>` and the mode carries its own colon; the
+        # active-stem lookup has to read the last segment or a running gain
+        # conversion can lose the file it is about to publish.
+        with tempfile.TemporaryDirectory() as root:
+            item = {"id": "abc", "path": os.path.join(root, "source.flac")}
+            target, _mime = transcode.transcode_cache_target(item, {"cache_dir": root}, "gain_flac:80")
+            with open(target, "wb") as fh:
+                fh.write(b"partial")
+            os.utime(target, (100, 100))
+            with transcode.TRANSCODE_LOCK:
+                transcode.TRANSCODE_JOBS.add(transcode._transcode_job_key(item, "gain_flac:80"))
+
+            removed = prune_transcode_cache({"cache_dir": root}, max_age_seconds=-1)
+
+            self.assertEqual(removed, 0)
+            self.assertTrue(os.path.isfile(target))
+
     def test_current_track_cache_runs_before_queued_opportunistic_work(self):
         started = threading.Event()
         release = threading.Event()
