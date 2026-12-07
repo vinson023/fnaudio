@@ -219,8 +219,14 @@ DEBT_AFTER_MOVE_OUT = 8530
 # refreshSession bridge entry plus start/finish/deliverSessionRefresh and three
 # fields (+108), and NativePlaybackBridge grew the handler default and the
 # @JavascriptInterface method (+16). The audited faces are untouched.
-JAVA_TOTAL_FILES = 68
-JAVA_TOTAL_LINES = 16345
+#
+# R645 re-measured: 57 files, 12,969 lines. The old television UI left the phone
+# module for good -- ten classes under ``com.fnaudio.client.tv`` (3,328 lines)
+# plus the instrumentation test that seeded a mock profile for it (48 lines).
+# The ``:tv`` module had already replaced it in R641, so this is a removal, not a
+# rewrite, and the audited faces are again untouched.
+JAVA_TOTAL_FILES = 57
+JAVA_TOTAL_LINES = 12969
 
 # Historical figures the note must keep quoting instead of correcting.
 PRESERVED_FIGURES = ("18,225", "9,695")

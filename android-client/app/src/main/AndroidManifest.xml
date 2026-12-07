@@ -53,28 +53,10 @@
             </intent-filter>
         </activity>
 
-        <!-- Television entry point. A TV launcher only lists activities that
-             declare LEANBACK_LAUNCHER, so the phone client never appears twice
-             and the TV client never lands on a touchscreen phone. -->
-        <activity
-            android:name=".tv.TvLoginActivity"
-            android:banner="@drawable/tv_banner"
-            android:exported="true"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.FnAudio.Tv">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
-            </intent-filter>
-        </activity>
-
-        <activity
-            android:name=".tv.TvMainActivity"
-            android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize|uiMode"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:theme="@style/Theme.FnAudio.Tv" />
-
+        <!-- R645: the television client left this package. It is the :tv module
+             now (application id com.fnaudio.client.tv), so this APK declares one
+             entry point only -- a LEANBACK_LAUNCHER here would put a second,
+             stale television icon beside the real one. -->
         <service
             android:name=".playback.PlaybackService"
             android:exported="false"

@@ -15,6 +15,12 @@
         android:theme="@style/Theme.FnAudioTv"
         android:usesCleartextTraffic="true">
 
+        <!-- R645: two launcher categories on purpose. A Leanback launcher only
+             lists LEANBACK_LAUNCHER; most domestic television shells only
+             enumerate plain LAUNCHER, which is why the retired :app television
+             build types had to patch the category in per ABI. This is a
+             standalone television application, so declaring both here is the
+             whole fix and costs the phone package nothing. -->
         <activity
             android:name=".MainActivity"
             android:configChanges="keyboard|keyboardHidden|navigation|orientation|screenSize|uiMode"
@@ -24,6 +30,7 @@
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+                <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
     </application>

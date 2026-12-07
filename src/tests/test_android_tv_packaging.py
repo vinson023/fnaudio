@@ -1,123 +1,152 @@
-"""Guard the standalone television packages.
+"""Guard the split between the phone package and the television package.
 
-The repository ships one APK with two entry points, but a vendor launcher that
-ignores ``LEANBACK_LAUNCHER`` opens the phone client on a television. The TV
-build types therefore drop the phone entry and ship one ABI each, and three
-things must stay true or the artefact silently regresses:
+Until R645 one APK carried two entry points and the television one was patched
+in by three build types (``tvArm64``/``tvArm32``/``tvEmulator``) that rewrote the
+application id to ``com.fnaudio.client.tv``.  R641 moved the television client
+into the ``:tv`` module, and R645 removed the old entry from ``:app``; a
+television now installs ``fnaudio-android-tv-<version>-release.apk`` and nothing
+else.
 
-* the three build types keep the same manifest fragment -- a divergent copy is
-  how one of the two ABIs ships a touch-only launcher;
-* the phone entry is actually removed and the television login actually carries
-  ``LAUNCHER``, which is the whole point of the split;
-* the 32-bit package carries a real 32-bit ``libgojni.so``, not a renamed
-  arm64 build, and its JNI surface still matches the 64-bit one.
+The retirement fails in five ways, so all five are pinned here:
 
-The manifest copies exist because AGP only creates a build type's source set
-after ``buildTypes`` is declared, so ``manifest.srcFile`` cannot point three
-build types at one file. Byte equality is the contract that replaces it.
+* the old entry comes back -- a ``LEANBACK_LAUNCHER`` in the phone manifest puts
+  a second, stale television icon beside the real one;
+* a retired build type survives -- a ``tv*`` build type left in
+  ``app/build.gradle`` collides with ``:tv`` on ``com.fnaudio.client.tv``;
+* the leftover source sets keep shipping -- ``src/tvArm32/jniLibs`` alone is
+  11 MB of armeabi-v7a ``libgojni.so`` that would ride into the phone APK;
+* the vendor-launcher fix is lost -- domestic television shells only enumerate
+  plain ``LAUNCHER``, so the standalone package must declare both categories;
+* the release script stops shipping or stops verifying the television APK.
 """
 
 from pathlib import Path
 import re
 import unittest
 
-try:
-    from android_sources import java_file
-except ImportError:
-    from tests.android_sources import java_file
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ANDROID_ROOT = REPO_ROOT / "android-client"
 APP_ROOT = ANDROID_ROOT / "app"
-BUILD_GRADLE = APP_ROOT / "build.gradle"
-TV_BUILD_TYPES = ("tvArm64", "tvArm32", "tvEmulator")
-TV_BUILD_SCRIPT = REPO_ROOT / "tools" / "build_tv_apk.ps1"
+TV_ROOT = ANDROID_ROOT / "tv"
+APP_GRADLE = APP_ROOT / "build.gradle"
+APP_MANIFEST = APP_ROOT / "src" / "main" / "AndroidManifest.xml"
+TV_GRADLE = TV_ROOT / "build.gradle"
+TV_MANIFEST = TV_ROOT / "src" / "main" / "AndroidManifest.xml"
+RETIRED_SCRIPT = REPO_ROOT / "tools" / "build_tv_apk.ps1"
+RELEASE_SCRIPT = REPO_ROOT / "tools" / "build_android_release.ps1"
+SIGNING_LOADER = REPO_ROOT / "tools" / "load_signing_env.ps1"
+VERSION_FILE = REPO_ROOT / "VERSION"
 
-EM_ARM = 40
-EM_AARCH64 = 183
-
-JNI_SYMBOL = re.compile(rb"Java_[A-Za-z0-9_]{3,80}")
-
-
-def manifest_for(build_type):
-    return APP_ROOT / "src" / build_type / "AndroidManifest.xml"
+RETIRED_BUILD_TYPES = ("tvArm64", "tvArm32", "tvEmulator")
+LAUNCHER = "android.intent.category.LAUNCHER"
+LEANBACK = "android.intent.category.LEANBACK_LAUNCHER"
 
 
-def elf_machine(path):
-    header = path.read_bytes()[:20]
-    if header[:4] != b"\x7fELF":
-        raise AssertionError("%s is not an ELF shared object" % path)
-    return int.from_bytes(header[18:20], "little")
+def android_manifest_application(text):
+    """The ``<application>`` body, so launcher categories are read in context."""
+    return text[text.index("<application"):]
 
 
 class AndroidTvPackagingTests(unittest.TestCase):
-    def test_every_tv_build_type_ships_the_same_manifest(self):
-        reference = manifest_for("tvArm64").read_bytes()
-        for build_type in TV_BUILD_TYPES[1:]:
-            self.assertEqual(
-                reference,
-                manifest_for(build_type).read_bytes(),
-                "%s must carry byte-identical television manifest" % build_type,
+    def test_phone_package_declares_one_entry_point_and_no_television_one(self):
+        text = APP_MANIFEST.read_text(encoding="utf-8")
+        body = android_manifest_application(text)
+        self.assertNotIn(
+            LEANBACK, text,
+            "the phone APK must not carry a LEANBACK_LAUNCHER: the television client is :tv now",
+        )
+        self.assertNotIn(
+            ".tv.", body,
+            "the phone manifest still names a class from the retired com.fnaudio.client.tv package",
+        )
+        self.assertEqual(
+            body.count(LAUNCHER), 1,
+            "the phone APK must expose exactly one launcher entry (LoginActivity)",
+        )
+
+    def test_retired_build_types_and_their_source_sets_are_gone(self):
+        gradle = APP_GRADLE.read_text(encoding="utf-8")
+        for build_type in RETIRED_BUILD_TYPES:
+            with self.subTest(build_type=build_type):
+                self.assertNotIn(
+                    build_type + " {", gradle,
+                    "%s still exists; it would collide with :tv on the application id" % build_type,
+                )
+                self.assertFalse(
+                    (APP_ROOT / "src" / build_type).exists(),
+                    "%s source set is still on disk and still ships libgojni.so" % build_type,
+                )
+        self.assertNotIn(
+            'applicationIdSuffix ".tv"', gradle,
+            "the phone module must not fork onto the television application id",
+        )
+        self.assertFalse(
+            RETIRED_SCRIPT.exists(),
+            "tools/build_tv_apk.ps1 built the retired tv* variants",
+        )
+        loader = SIGNING_LOADER.read_text(encoding="utf-8")
+        self.assertNotIn(
+            "ThenBuildTv", loader,
+            "load_signing_env.ps1 still routes to the retired television build script",
+        )
+
+    def test_old_television_classes_left_the_phone_module(self):
+        retired = APP_ROOT / "src" / "main" / "java" / "com" / "fnaudio" / "client" / "tv"
+        self.assertFalse(retired.exists(), "%s still holds the retired television UI" % retired)
+        for path in (APP_ROOT / "src").rglob("*.java"):
+            if "build" in path.parts:
+                continue
+            with self.subTest(path=path.relative_to(REPO_ROOT).as_posix()):
+                self.assertNotIn(
+                    "package com.fnaudio.client.tv;",
+                    path.read_text(encoding="utf-8", errors="replace"),
+                    "a phone-module class still declares the retired television package",
+                )
+        # The shared read API stayed in :core on purpose -- :tv depends on it.
+        for name in ("TvApi.java", "TvPlayer.java"):
+            self.assertTrue(
+                (ANDROID_ROOT / "core" / "src" / "main" / "java" / "com" / "fnaudio" /
+                 "client" / "tv" / name).is_file(),
+                "%s belongs to :core, which both the phone and the television app build on" % name,
             )
 
-    def test_phone_launcher_is_removed_and_television_launcher_added(self):
-        text = manifest_for("tvArm64").read_text(encoding="utf-8")
-        main_text = (APP_ROOT / "src" / "main" / "AndroidManifest.xml").read_text(encoding="utf-8")
-        # The combined package keeps both entry points; the TV fragment must not
-        # touch the Leanback one, only add the plain launcher the vendor shells
-        # actually enumerate.
-        self.assertIn("android.intent.category.LEANBACK_LAUNCHER", main_text)
-        self.assertIn("android.intent.category.LAUNCHER", main_text)
-        remove_at = text.index('tools:node="remove"')
-        self.assertLess(text.index(".ui.LoginActivity"), remove_at)
-        self.assertLess(remove_at, text.index(".tv.TvLoginActivity"))
-        self.assertIn("android.intent.category.LAUNCHER", text[text.index(".tv.TvLoginActivity"):])
+    def test_television_package_is_its_own_application_with_both_launcher_entries(self):
+        gradle = TV_GRADLE.read_text(encoding="utf-8")
+        self.assertIn('applicationId "com.fnaudio.client.tv"', gradle)
+        self.assertIn('namespace "com.fnaudio.client.tvapp"', gradle)
+        self.assertIn(
+            'rootProject.file("../VERSION")', gradle,
+            "the television APK takes its versionName from VERSION; a literal drifts on release",
+        )
+        text = TV_MANIFEST.read_text(encoding="utf-8")
+        body = android_manifest_application(text)
+        self.assertIn(LEANBACK, body, "a Leanback launcher only lists LEANBACK_LAUNCHER")
+        self.assertIn(
+            LAUNCHER, body,
+            "domestic television shells only enumerate plain LAUNCHER; without it the icon is "
+            "invisible on the boxes this client is for",
+        )
+        self.assertEqual(
+            len(re.findall(r"<activity\b", body)), 1,
+            "the television package must expose a single activity entry point",
+        )
+        self.assertIn(
+            'android.software.leanback" android:required="true"', text,
+            "the package is television-only and says so",
+        )
 
-    def test_build_types_pin_one_abi_each(self):
-        gradle = BUILD_GRADLE.read_text(encoding="utf-8")
-        self.assertIn('abiFilters "arm64-v8a"', gradle)
-        self.assertIn('abiFilters "armeabi-v7a"', gradle)
-        self.assertIn("applicationIdSuffix \".tv\"", gradle)
-        self.assertIn("versionNameSuffix \"-tv\"", gradle)
-
-    def test_arm32_native_library_is_really_32_bit_and_matches_arm64(self):
-        arm32 = APP_ROOT / "src" / "tvArm32" / "jniLibs" / "armeabi-v7a" / "libgojni.so"
-        arm64 = APP_ROOT / "src" / "main" / "jniLibs" / "arm64-v8a" / "libgojni.so"
-        self.assertTrue(arm32.is_file(), "the 32-bit TV build needs its own libgojni.so")
-        self.assertEqual(EM_ARM, elf_machine(arm32))
-        self.assertEqual(EM_AARCH64, elf_machine(arm64))
-        # Same gomobile binding means the same exported Java_* names. A library
-        # rebuilt from a different Go surface would load and then fail at the
-        # first call, which is much harder to diagnose than a failing build.
-        arm32_symbols = set(JNI_SYMBOL.findall(arm32.read_bytes()))
-        arm64_symbols = set(JNI_SYMBOL.findall(arm64.read_bytes()))
-        self.assertTrue(arm64_symbols, "arm64 libgojni.so exposes no JNI symbols")
-        self.assertEqual(arm64_symbols, arm32_symbols)
-
-    def test_tv_build_script_verifies_the_launcher_and_the_abi(self):
-        script = TV_BUILD_SCRIPT.read_text(encoding="utf-8")
+    def test_release_script_builds_and_verifies_the_television_apk(self):
+        script = RELEASE_SCRIPT.read_text(encoding="utf-8")
         for expected in (
-            ":app:assembleTvArm64",
-            ":app:assembleTvArm32",
-            "TV_ANDROID_SHA256SUMS",
-            "launchable-activity: name='com\\.fnaudio\\.client\\.tv\\.TvLoginActivity'",
-            "com\\.fnaudio\\.client\\.ui\\.LoginActivity",
-            "native-code: '$($variant.Abi)'",
-            "arm64-v8a",
-            "armeabi-v7a",
+            ":tv:assembleRelease",
+            "com\\.fnaudio\\.client\\.tv",
+            "leanback-launchable-activity",
+            "fnaudio-android-tv-$version-release.apk",
+            "TV APK signature verification failed",
         ):
             self.assertIn(expected, script)
-
-    def test_tv_client_exposes_search_favorites_and_playlists(self):
-        # R641: TvApi 搬到了 :core，路径由 helper 解析，别在这里写死模块名。
-        api = java_file("com/fnaudio/client/tv/TvApi.java").read_text(encoding="utf-8")
-        for method in ("searchTracks(", "userState(", "tracksByIds(",
-                       "groupsByView(", "creatorTracks(", "tracksByView("):
-            self.assertIn(method, api)
-        main = (ANDROID_ROOT / "app" / "src" / "main" / "java" / "com" / "fnaudio" /
-                "client" / "tv" / "TvMainActivity.java").read_text(encoding="utf-8")
-        for label in ('"收藏"', '"播放列表"', '"搜索"', '"设置"'):
-            self.assertIn(label, main)
+        version = VERSION_FILE.read_text(encoding="utf-8").strip()
+        self.assertTrue(version, "VERSION must not be empty")
 
 
 if __name__ == "__main__":

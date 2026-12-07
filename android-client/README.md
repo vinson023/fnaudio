@@ -1,6 +1,6 @@
 # fnAudio Android 客户端
 
-这是 fnAudio `0.2.186` 的轻量混合客户端：WebView 继续承载现有界面，Android Media3 前台媒体服务持有本机播放，并在远程输出时维护不解码音频的媒体会话。当前配套服务端版本基线为 `0.2.186`。
+这是 fnAudio `0.2.187` 的轻量混合客户端：WebView 继续承载现有界面，Android Media3 前台媒体服务持有本机播放，并在远程输出时维护不解码音频的媒体会话。当前配套服务端版本基线为 `0.2.187`。
 
 ## 已实现
 
@@ -66,22 +66,21 @@ $env:FNAUDIO_RELEASE_KEY_PASSWORD = '...'
 
 ## 电视端（Android TV）
 
-同一个 APK 里还有一个电视界面：清单中 `TvLoginActivity` 带 `LEANBACK_LAUNCHER` + banner，手机入口仍是 `LAUNCHER`，两者共用 `ConnectionProfile`／`SecureProfileStore`／`FnOsAuthClient`，所以手机上登录过的 NAS 可以直接在电视上点「连接」。代码在 `app/src/main/java/com/fnaudio/client/tv/`，**没有引入任何新依赖**（Gradle 离线缓存里没有 `androidx.tv`／Leanback／Compose for TV）。
+电视端**不再是手机包里的第二个入口**：R641 起独立成 `:tv` 模块（Compose for TV，`androidx.tv:tv-material`），R645 把 `:app` 里那套旧电视界面（`com/fnaudio/client/tv/` 十枚类）与 `tvArm64`／`tvArm32`／`tvEmulator` 三个构建类型一起下线。现在电视装的是**独立 APK**：`applicationId com.fnaudio.client.tv`、`namespace com.fnaudio.client.tvapp`、版本号取仓库根的 `VERSION`，由 `tools/build_android_release.ps1` 与手机包一起出（产物 `fnaudio-android-tv-<version>-release.apk`），手机包不再声明 `LEANBACK_LAUNCHER`。
 
-- 界面：左侧固定栏（首页／专辑／艺术家／曲目／队列／正在播放）+ 内容区 + 底部常驻播放条；首页是 hero + 三排横向 shelf，全屏播放页左封面右「接下来」。
-- 焦点：遥控器只有四向键，因此每个 shelf 是独立 `RecyclerView`（自身焦点搜索跨不了行），`TvShelfNavigator` 维护行注册表按列索引上下换行；侧栏上下、侧栏→内容、卡片→侧栏、hero↔首排全部显式接线，不依赖 `FocusFinder` 的几何猜测。
-- 播放：不走 `PlaybackService`（`MediaSessionService` 的后台握手对电视没有意义），`TvPlayer` 直接在 Activity 内持有 `ExoPlayer`；随机语义与服务器 `next_track()` 对齐（每次独立抽取，不预洗牌）。
-- 数据：`TvApi` 只读，复用 `HttpClientFactory`，请求头与 Cookie 规则与手机端一致；流地址 `media/<id>?transcode=original`，封面 `cover/<id>?size=`。
+- 入口：`tvapp/MainActivity` 同时声明 `LEANBACK_LAUNCHER` 与 `LAUNCHER`。前者给标准 Leanback 桌面，后者给只枚举 `LAUNCHER` 的国产电视/盒子桌面——旧 `tvArm*` 变体当初就是为了这件事，现在一个清单里两个类别解决。
+- 页面：抽屉 + `NavHost`（首页／浏览／搜索／设置／专辑／艺术家／创作者／正在播放／歌词），登录、令牌过期补密码（`ReauthScreen`）与首次连接都在电视自己的界面里完成。
+- 播放：`TvPlayer`（`core` 模块）在进程内持 `ExoPlayer`，随机语义与服务器 `next_track()` 对齐；APE／CUE 切片等格式走 `TvApi.mediaUrl()` 的转码路由。
+- 数据：`TvApi` 与 `TvPlayer` 仍是 `:core` 里的共享类（手机与电视都依赖），没有电视专属拷贝。
 
 构建与本地验收：
 
 ```powershell
-.\gradlew.bat :app:assembleEmulator --offline   # 产物 app\build\outputs\apk\emulator\app-emulator.apk
-$env:ANDROID_HOME = 'D:\fnAudio\tools\android-sdk'
-& "$env:ANDROID_HOME\emulator\emulator.exe" -avd fnaudio-tv   # 1080p / 320dpi，即 960x540dp
+.\gradlew.bat :tv:assembleRelease --offline        # 产物 tv\build\outputs\apk\release\tv-release.apk
+powershell -NoProfile -File tools\load_signing_env.ps1 -ThenBuild   # 手机包 + 电视包一起出
 ```
 
-没有 NAS 时用 `python tools/tv-mock/server.py`（开发用，不随产品发布）：它在本机 `127.0.0.1:18099` 起一个 fnOS 网关替身，实现 WebSocket 登录与 `library`／`groups`／`cover`／`media` 四个只读接口；模拟器里填 `10.0.2.2:18099` 即可。存档连接由 `TvMockSeedTest` 写入——`SecureProfileStore` 用 AndroidKeyStore 加密，`adb push`／`run-as` 都写不进去，只能在应用进程内落盘。
+没有 NAS 时用 `python tools/tv-mock/server.py`（开发用，不随产品发布）：它在本机 `127.0.0.1:18099` 起一个 fnOS 网关替身，实现 WebSocket 登录与 `library`／`groups`／`cover`／`media` 四个只读接口，模拟器里填 `10.0.2.2:18099` 即可登录。旧的 `TvMockSeedTest`（在应用进程内写档案，因为 `SecureProfileStore` 用 AndroidKeyStore 加密、`adb push` 写不进去）随旧界面一起删除；新客户端直接在登录页填主机、账号与密码。
 
 ## 与 fnAudio 服务端的配套要求
 
