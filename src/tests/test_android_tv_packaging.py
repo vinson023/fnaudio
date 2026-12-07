@@ -23,6 +23,7 @@ The retirement fails in five ways, so all five are pinned here:
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ElementTree
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ANDROID_ROOT = REPO_ROOT / "android-client"
@@ -48,6 +49,22 @@ def android_manifest_application(text):
 
 
 class AndroidTvPackagingTests(unittest.TestCase):
+    def test_both_manifests_still_parse(self):
+        """A comment is the easiest place to break a manifest and the last place anyone looks.
+
+        R645 shipped a manifest whose new comment contained ``--``.  Every assertion
+        in this file passed (the strings it looks for were all there), Python never
+        opened the XML, and the break only surfaced 46 s into ``:app:assembleRelease``
+        as ``ManifestMerger2$MergeFailureException: Error parsing ...AndroidManifest.xml``.
+        Parsing here costs nothing and moves that failure to the gate.
+        """
+        for path in (APP_MANIFEST, TV_MANIFEST):
+            with self.subTest(manifest=path.relative_to(REPO_ROOT).as_posix()):
+                try:
+                    ElementTree.parse(path)
+                except ElementTree.ParseError as error:
+                    self.fail("%s is not well-formed XML: %s" % (path.name, error))
+
     def test_phone_package_declares_one_entry_point_and_no_television_one(self):
         text = APP_MANIFEST.read_text(encoding="utf-8")
         body = android_manifest_application(text)
