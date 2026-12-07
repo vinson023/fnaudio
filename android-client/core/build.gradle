@@ -6,6 +6,13 @@ plugins {
 // 这样 :app 的 import 一行都不用改，只是从"自己编译"变成"依赖 :core 编译"。
 def appVersionName = rootProject.file("../VERSION").text.trim()
 
+// R646: FN Connect 的 Go 运行时（libgojni.so）搬到这里，不再挂在 :app 的 jniLibs 上。
+// 加载它的 go/Seq.java 与用它建隧道的 TppsTunnel 都在本模块里，库跟着加载方走；
+// :app 与 :tv 都依赖 :core，AAR 里的 jni/<abi>/*.so 会各自合并进两个包，
+// 于是电视端第一次也有了中继能力（R641 起电视包一直缺这个库，只能局域网直连）。
+// 换 ABI 或升级官方库时只改这一处，别在 :app/:tv 下再放副本——两份副本迟早不同步。
+// 路径就是库模块的默认 jniLibs 目录（core/src/main/jniLibs/<abi>/），不需要额外配置。
+
 android {
     namespace "com.fnaudio.client.core"
     compileSdk 36
@@ -14,8 +21,10 @@ android {
         minSdk 23
         // AuthDiagnostics 报告里要带版本号；库模块的 BuildConfig 默认没有这两个字段，
         // 由这里补上，取值与 :app / :tv 保持一致（发布脚本会校验三处 versionName）。
+        // VERSION_CODE 是字面量，发版时容易只改 :app/:tv 而漏掉这里（0.2.187 就漏了，
+        // 诊断报告写成「fnAudio 0.2.187 (444)」），test_android_version_coordinates 盯着三处。
         buildConfigField "String", "VERSION_NAME", "\"${appVersionName}\""
-        buildConfigField "int", "VERSION_CODE", "444"
+        buildConfigField "int", "VERSION_CODE", "445"
     }
 
     buildFeatures {

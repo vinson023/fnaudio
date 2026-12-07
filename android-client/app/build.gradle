@@ -62,6 +62,10 @@ android {
         resources.excludes += ["META-INF/DEPENDENCIES", "META-INF/NOTICE*", "META-INF/LICENSE*"]
         // The official Tpps gomobile runtime is distributed as an extracted
         // native library. Preserve that loading model for ARM64/16 KB devices.
+        // R646: the library itself lives in :core now (core/src/main/jniLibs),
+        // because go/Seq.java loads it; :app and :tv both pick it up from the
+        // AAR.  Don't copy it back here -- the loading model is a packaging
+        // decision of the application, and both applications set it the same way.
         jniLibs.useLegacyPackaging = true
     }
 

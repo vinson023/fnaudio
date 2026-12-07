@@ -17,6 +17,10 @@ The retirement fails in five ways, so all five are pinned here:
   11 MB of armeabi-v7a ``libgojni.so`` that would ride into the phone APK;
 * the vendor-launcher fix is lost -- domestic television shells only enumerate
   plain ``LAUNCHER``, so the standalone package must declare both categories;
+* the relay runtime is stranded in one module -- ``go/Seq`` lives in ``:core``
+  and calls ``System.loadLibrary("gojni")``, so a ``libgojni.so`` left behind in
+  ``:app`` (or copied into ``:tv``) either drops FN Connect from the television
+  package or ships 11 MB twice;
 * the release script stops shipping or stops verifying the television APK.
 """
 
@@ -164,6 +168,45 @@ class AndroidTvPackagingTests(unittest.TestCase):
             self.assertIn(expected, script)
         version = VERSION_FILE.read_text(encoding="utf-8").strip()
         self.assertTrue(version, "VERSION must not be empty")
+
+    def test_relay_runtime_library_is_owned_by_core_and_reaches_both_packages(self):
+        """``libgojni.so`` is loaded by ``:core``, so ``:core`` must carry it.
+
+        R641 moved the television client into ``:tv`` but left the gomobile
+        runtime in ``app/src/main/jniLibs``, so for four releases the television
+        package had no ``libgojni.so``: ``go/Seq``'s static initialiser throws
+        ``UnsatisfiedLinkError``, the relay never comes up, and the client quietly
+        degrades to LAN-only.  Nothing caught it because the phone package (and
+        therefore every phone test) kept working.
+        """
+        core_library = ANDROID_ROOT / "core" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libgojni.so"
+        self.assertTrue(
+            core_library.is_file(),
+            "the gomobile runtime belongs to :core -- it is core/src/main/java/go/Seq.java that "
+            "calls System.loadLibrary(\"gojni\")",
+        )
+        # One copy, in the module that loads it.  A copy under :app or :tv would
+        # ship the same 11 MB twice and drift on the next library upgrade.
+        for stray in list((APP_ROOT / "src").rglob("*.so")) + list((TV_ROOT / "src").rglob("*.so")):
+            with self.subTest(stray=stray.relative_to(REPO_ROOT).as_posix()):
+                self.fail("native library duplicated outside :core: %s" % stray)
+        seq = ANDROID_ROOT / "core" / "src" / "main" / "java" / "go" / "Seq.java"
+        self.assertIn('System.loadLibrary("gojni")', seq.read_text(encoding="utf-8"))
+        for module in (APP_GRADLE, TV_GRADLE):
+            with self.subTest(module=module.parent.name):
+                gradle_text = module.read_text(encoding="utf-8")
+                self.assertIn('project(":core")', gradle_text)
+                # An AAR's jni/ tree is packaged by the application, so the
+                # loading model is decided here and must match on both sides.
+                self.assertIn("jniLibs.useLegacyPackaging = true", gradle_text)
+        # The failure mode is invisible until a device tries to relay, so the
+        # release script has to look inside the finished APKs.
+        script = RELEASE_SCRIPT.read_text(encoding="utf-8")
+        self.assertIn("lib/arm64-v8a/libgojni\\.so", script)
+        self.assertEqual(
+            script.count("Assert-ApkCarriesRelayLibrary"), 3,
+            "the helper is defined once and called for both the phone and the television APK",
+        )
 
 
 if __name__ == "__main__":

@@ -48,6 +48,45 @@ class ReleaseVersionTests(unittest.TestCase):
         self.assertIsNotNone(version_code)
         self.assertGreater(int(version_code.group(1)), 0)
 
+    def test_version_code_is_the_same_in_all_three_android_modules(self):
+        """One build number, three places that write it down.
+
+        ``:core`` cannot read ``:app``'s ``versionCode``, so it repeats it as a
+        ``buildConfigField`` literal -- and 0.2.187 bumped :app and :tv to 445 while
+        the library kept 444, which is the number ``AuthDiagnostics`` prints as
+        "fnAudio 0.2.187 (444)".  A report that names a build number the installed
+        package does not have is worse than no number, so the three are compared.
+        """
+        root = Path(__file__).resolve().parents[2]
+        android = root / "android-client"
+        app_gradle = (android / "app" / "build.gradle").read_text(encoding="utf-8")
+        tv_gradle = (android / "tv" / "build.gradle").read_text(encoding="utf-8")
+        core_gradle = (android / "core" / "build.gradle").read_text(encoding="utf-8")
+
+        def declared(text, pattern, label):
+            match = re.search(pattern, text)
+            self.assertIsNotNone(match, "%s does not declare a version code" % label)
+            return match.group(1)
+
+        app_code = declared(app_gradle, r"(?m)^\s*versionCode\s+(\d+)\s*$", "app/build.gradle")
+        tv_code = declared(tv_gradle, r"(?m)^\s*versionCode\s+(\d+)\s*$", "tv/build.gradle")
+        core_code = declared(
+            core_gradle,
+            r'buildConfigField\s+"int",\s*"VERSION_CODE",\s*"(\d+)"',
+            "core/build.gradle",
+        )
+        self.assertEqual(
+            tv_code,
+            app_code,
+            "the phone and television packages must share one versionCode",
+        )
+        self.assertEqual(
+            core_code,
+            app_code,
+            "core/build.gradle VERSION_CODE drifted from the application versionCode; "
+            "AuthDiagnostics would report a build number that is not installed",
+        )
+
     def test_manuals_state_the_release_version_wherever_they_claim_current(self):
         """Every "current version" sentence in the manuals is answered from VERSION.
 

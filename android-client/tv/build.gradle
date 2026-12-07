@@ -54,6 +54,14 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    packaging {
+        // R646: libgojni.so now arrives from :core, which is also where go/Seq
+        // loads it.  Use the same loading model as the phone package (install-time
+        // extraction) instead of relying on the default: the relay worked on the
+        // phone only in this mode, and a television has no way to fall back.
+        jniLibs.useLegacyPackaging = true
+    }
+
 }
 
 dependencies {

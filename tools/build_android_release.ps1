@@ -96,6 +96,23 @@ if (-not $apksigner -or -not $aapt) {
     throw "Android build-tools with apksigner.bat and aapt.exe are required."
 }
 
+function Assert-ApkCarriesRelayLibrary {
+    param(
+        [Parameter(Mandatory = $true)][string]$ApkPath,
+        [Parameter(Mandatory = $true)][string]$Label
+    )
+    # R646: go/Seq.java (in :core) calls System.loadLibrary("gojni"). A package
+    # without the .so does not fail to build and does not fail to install -- it
+    # installs fine and throws UnsatisfiedLinkError the first time a user asks for
+    # FN Connect, which is how the television package shipped relay-less from
+    # R641 to R645 without anyone noticing. Look inside the finished APK instead.
+    $entries = & $aapt list $ApkPath
+    if ($LASTEXITCODE -ne 0) { throw "Unable to list $Label APK entries." }
+    if (($entries -join "`n") -notmatch "lib/arm64-v8a/libgojni\.so") {
+        throw "$Label APK does not carry lib/arm64-v8a/libgojni.so; FN Connect would fail to load the relay runtime."
+    }
+}
+
 Push-Location -LiteralPath $androidRoot
 try {
     # javac writes its "deprecated API" notes to stderr, and under
@@ -133,6 +150,7 @@ $badgingText = $badging -join "`n"
 if ($badgingText -notmatch "versionName='$([regex]::Escape($version))'") {
     throw "Release APK versionName does not match VERSION $version."
 }
+Assert-ApkCarriesRelayLibrary -ApkPath $builtApk -Label "Release"
 
 New-Item -ItemType Directory -Force -Path $destination | Out-Null
 $temporaryArtifact = Join-Path $destination (".$artifactName.tmp-{0}" -f [guid]::NewGuid().ToString("N"))
@@ -172,6 +190,7 @@ if ($tvBadgingText -notmatch "package: name='com\.fnaudio\.client\.tv'") {
 if ($tvBadgingText -notmatch "leanback-launchable-activity") {
     throw "TV APK is missing a LEANBACK_LAUNCHER entry."
 }
+Assert-ApkCarriesRelayLibrary -ApkPath $builtTvApk -Label "TV"
 Copy-Item -LiteralPath $builtTvApk -Destination $tvArtifactPath
 $tvHash = Get-Sha256Hex -Path $tvArtifactPath
 Add-Content -LiteralPath $hashPath -Value "`n$tvHash  $tvArtifactName" -Encoding ASCII
