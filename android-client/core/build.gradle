@@ -27,7 +27,7 @@ android {
         // VERSION_CODE 是字面量，发版时容易只改 :app/:tv 而漏掉这里（0.2.187 就漏了，
         // 诊断报告写成「fnAudio 0.2.187 (444)」），test_android_version_coordinates 盯着三处。
         buildConfigField "String", "VERSION_NAME", "\"${appVersionName}\""
-        buildConfigField "int", "VERSION_CODE", "445"
+        buildConfigField "int", "VERSION_CODE", "446"
     }
 
     buildFeatures {

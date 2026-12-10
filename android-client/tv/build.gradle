@@ -18,7 +18,7 @@ android {
         applicationId "com.fnaudio.client.tv"
         minSdk 23
         targetSdk 36
-        versionCode 445
+        versionCode 446
         versionName appVersionName
     }
 
