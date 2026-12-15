@@ -5,6 +5,13 @@
 
 ## 决策列表
 
+### D-065：0.2.189 把打 tag、GitHub Release 与 NAS 部署一起完成
+
+- 状态：已发布并部署（R653，2026-12-15；`192.168.5.141` 运行 0.2.189）
+- 背景：R649/R650/R652 的改动都在 0.2.188 之后提交，0.2.188 已装在 `.141` 但未打 tag、未建 GitHub Release；负责人要求「打 tag 和部署 NAS 一起做」。
+- 决策：① 升到 0.2.189 / versionCode 447，`src/manifest` 的 `changelog` 换成这版用户摘要，先提交版本坐标（`4a7f0996`）再构建，使 FPK provenance `clean`、`git_commit`、注解标签 `v0.2.189` 与 Release `targetCommitish` 四者一致；② Release 同时上传 FPK、手机 APK、电视 APK（0.2.188 起电视端为独立包）；③ 部署只走应用中心（`tools/install_via_app_center.js`），装完用 `verify_deployed.js` 核对登记版本 running、代理 `/api/health` 200、`/api/access` 版本、曲库计数与 `library_paths` 保留、界面渲染，并在 NAS 上核对 manifest 与 `cmd/main`。
+- 影响：`.141` 现运行 0.2.189（`platform=x86`、`os_min_version=1.2.1202`），0.2.188 的 `platform=all` 不再在测试机上；手机/电视 APK 未装真机；`tools/verify_release_evidence.ps1` 仍按单条 `ANDROID_SHA256SUMS` 校验，遇到 0.2.188+ 的双 APK 目录会报错，留待后续修复。
+
 ### D-064：生命周期失败原因写入 TRIM_TEMP_LOGFILE；manifest 补 `os_min_version`/`changelog`；`TRIM_API_TOKEN` 不再进子进程 argv
 
 - 状态：已实现（R652，2026-12-15；未升版本、未出包）

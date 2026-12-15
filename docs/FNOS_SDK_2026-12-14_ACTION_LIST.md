@@ -2,8 +2,8 @@
 
 - 核对基准：`D:\fnOS开发文档2026-12-14`（36 页：25 篇开发文档 + 11 篇开放 API，更新日志最新 2026-12-03/12-02），对照项目当前分支 `codex/release-0.2.61`（0.2.188）。
 - 范围：仅收录会阻塞上架或造成安装/兼容性硬冲突的 4 项（原评估 P0）。P1/P2 见对话中的完整评估。
-- 结论：4 项都尚未改动代码，均为“待决策/待实施”状态；其中第 2、4 项工作量大，必须先立项再动代码。
-- P1/P2 进展（2026-12-15 · R652）：非上架项第 5（TRIM_TEMP_LOGFILE 用户可见错误）、第 8（manifest 补 `os_min_version`/`changelog`）、第 12 项（`TRIM_API_TOKEN` 移出子进程 argv）已实施且各有单测；第 7 项的内部文档（`references/FNOS_API_EVALUATION.md`、`ARCHITECTURE.md`）已勘误，旧镜像（2026-09-25 快照）未重抓。
+- 结论：第 3 项短期改动（`platform=x86` + 打包守卫）已实施并随 0.2.189 发布、部署到 `.141`；第 1、2、4 项仍未改动代码，均为“待决策/待实施”，其中第 2、4 项工作量大，必须先立项再动代码。
+- P1/P2 进展（2026-12-15 · R652）：非上架项第 5（TRIM_TEMP_LOGFILE 用户可见错误）、第 8（manifest 补 `os_min_version`/`changelog`）、第 12 项（`TRIM_API_TOKEN` 移出子进程 argv）已实施且各有单测；第 7 项的内部文档（`references/FNOS_API_EVALUATION.md`、`ARCHITECTURE.md`）已勘误，旧镜像（2026-09-25 快照）未重抓。以上内容均随 0.2.189 发布（tag `v0.2.189`，2026-12-15）并部署到 `.141`。
 
 ## 总览
 
@@ -13,7 +13,7 @@
 | 2 | `run-as: root` 与“root Web 服务不能上架”冲突 | P0 | 上架阻塞 | 大（需真机回归） |
 | 3 | `platform=all` 与包内 55 个 x86_64 二进制不符 | P0 | 安装/兼容冲突 | 小（短期）/ 中（长期） |
 
-> 状态更新（2026-12-15 · R649）：**第 3 项短期改动已实施**——`src/manifest` 改为 `platform=x86`，`tools/build_release.ps1` 在进入 `fnpack build` 前校验 staging 内 ELF 架构，`src/tests/test_build_release_script.py` 新增两条守卫测试。第 1、2、4 项仍为待实施；第 3 项的中期 ARM 支持（aarch64 版 mpd 或按架构拆包）未开始。
+> 状态更新（2026-12-15 · R649）：**第 3 项短期改动已实施**——`src/manifest` 改为 `platform=x86`，`tools/build_release.ps1` 在进入 `fnpack build` 前校验 staging 内 ELF 架构，`src/tests/test_build_release_script.py` 新增两条守卫测试。第 1、2、4 项仍为待实施；第 3 项的中期 ARM 支持（aarch64 版 mpd 或按架构拆包）未开始。该改动已随 0.2.189 出包（tag `v0.2.189`）并部署到 `.141`，运行中的 `/var/apps/fnaudio/manifest` 已是 `platform=x86`。
 >
 > 真机探针（2026-12-15 · R650）：`.141`（fnOS 1.2.1202）实测旧 `index.cgi` 仍可用（`/cgi/ThirdParty/fnaudio/index.cgi/` 200 且 UI 正常渲染，升级到 0.2.188 并重启后复测一致），`/app/fnaudio/` 404（网关能力在、本应用未登记），应用中心 0.2.186→0.2.188 升级与「保存并重启」配置回调均正常，未签名包仍可手动安装（安全提示按钮从「同意」改为「继续安装」）。详见 `DECISIONS.md` D-063；第 4 项紧急度下降，第 1 项（开发者中心提交需证书签名）不变。
 | 4 | `index.cgi` 已从文档移除，需迁移统一网关 | P0 | 兼容性风险 | 大（全链路 + 真机） |
@@ -68,7 +68,7 @@
 
 ## 3. `platform=all` 与单架构二进制冲突
 
-> **短期已实施（R649，2026-12-15）**：`src/manifest` → `platform=x86`（附注释说明 target/ 只有 x86_64 二进制）；`tools/build_release.ps1` 新增 `Get-ElfArchitecture` 与 `Assert-StagedPlatformArchitectures`（`platform` 只接受 `x86`/`arm`/`all`；声明 `all` 时在 `fnpack build` 前扫描 staging 的全部 ELF，必须同时覆盖 x86_64 与 aarch64，无 ELF 的负载仍放行），成品 manifest 的身份校验键加入 `platform`；`src/tests/test_build_release_script.py` 新增 `test_platform_all_requires_both_architectures_in_the_staged_payload`（9 个夹具真实跑 PowerShell 守卫）与 `test_manifest_platform_declares_the_architecture_the_payload_ships`。本轮未重新出包，0.2.188 产物仍是旧声明；中期项（aarch64 二进制或拆包）未开始。
+> **短期已实施（R649，2026-12-15）**：`src/manifest` → `platform=x86`（附注释说明 target/ 只有 x86_64 二进制）；`tools/build_release.ps1` 新增 `Get-ElfArchitecture` 与 `Assert-StagedPlatformArchitectures`（`platform` 只接受 `x86`/`arm`/`all`；声明 `all` 时在 `fnpack build` 前扫描 staging 的全部 ELF，必须同时覆盖 x86_64 与 aarch64，无 ELF 的负载仍放行），成品 manifest 的身份校验键加入 `platform`；`src/tests/test_build_release_script.py` 新增 `test_platform_all_requires_both_architectures_in_the_staged_payload`（9 个夹具真实跑 PowerShell 守卫）与 `test_manifest_platform_declares_the_architecture_the_payload_ships`。已随 0.2.189 出包并部署到 `.141`（R653，2026-12-15），测试机上不再是旧声明；中期项（aarch64 二进制或拆包）未开始。
 
 - **位置**
   - `src/manifest`：`platform=all`
@@ -120,4 +120,4 @@
 ## 明确不在本清单内
 
 - 之前评估的 P1/P2 项（`TRIM_TEMP_LOGFILE` 错误通道、JS SDK 0.7.0 与 `openAppAuth` 授权链路、旧文档镜像与 `FNOS_API_EVALUATION.md` 失实、`os_min_version`/`changelog`、`service_port` 向导变量、`feature.app`、路径/鉴权 FAQ 复核、token 传参等）不在本次整理范围。
-- 未授权出包、打 tag、部署 NAS；本清单只做建议，不代表已实施。
+- 第 1/2/4 项仍未授权实施；0.2.189（R653，2026-12-15）已按负责人指令出包、打 tag `v0.2.189` 并部署到 `.141`，但不改变第 1/2/4 项的待办状态。
