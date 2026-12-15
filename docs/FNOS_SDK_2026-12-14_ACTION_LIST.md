@@ -2,14 +2,14 @@
 
 - 核对基准：`D:\fnOS开发文档2026-12-14`（36 页：25 篇开发文档 + 11 篇开放 API，更新日志最新 2026-12-03/12-02），对照项目当前分支 `codex/release-0.2.61`（0.2.188）。
 - 范围：仅收录会阻塞上架或造成安装/兼容性硬冲突的 4 项（原评估 P0）。P1/P2 见对话中的完整评估。
-- 结论：第 3 项短期改动（`platform=x86` + 打包守卫）已实施并随 0.2.189 发布、部署到 `.141`；第 1、2、4 项仍未改动代码，均为“待决策/待实施”，其中第 2、4 项工作量大，必须先立项再动代码。
+- 结论：第 1 项（FPK 签名）与第 3 项短期改动（`platform=x86` + 打包守卫）已实施，第 3 项随 0.2.189 发布、部署到 `.141`；第 2、4 项仍未改动代码，均为“待决策/待实施”，工作量大，必须先立项再动代码。
 - P1/P2 进展（2026-12-15 · R652）：非上架项第 5（TRIM_TEMP_LOGFILE 用户可见错误）、第 8（manifest 补 `os_min_version`/`changelog`）、第 12 项（`TRIM_API_TOKEN` 移出子进程 argv）已实施且各有单测；第 7 项的内部文档（`references/FNOS_API_EVALUATION.md`、`ARCHITECTURE.md`）已勘误，旧镜像（2026-09-25 快照）未重抓。以上内容均随 0.2.189 发布（tag `v0.2.189`，2026-12-15）并部署到 `.141`。
 
 ## 总览
 
 | # | 主题 | 优先级 | 性质 | 工作量 |
 |---|------|--------|------|--------|
-| 1 | FPK 未使用开发者证书签名，fnpack 仍是 1.2.3 | P0 | 上架阻塞 | 小～中 |
+| 1 | FPK 未使用开发者证书签名，fnpack 仍是 1.2.3 ✅ 已实施（R654/R655） | P0 | 上架阻塞 | 小～中 |
 | 2 | `run-as: root` 与“root Web 服务不能上架”冲突 | P0 | 上架阻塞 | 大（需真机回归） |
 | 3 | `platform=all` 与包内 55 个 x86_64 二进制不符 | P0 | 安装/兼容冲突 | 小（短期）/ 中（长期） |
 
@@ -22,7 +22,7 @@
 
 ## 1. FPK 签名与 fnpack 升级
 
-> **进展（2026-12-15 · R654）**：`tools/fnpack.exe` 已从 1.2.3 换成快照的 1.3.4（SHA-256 `26C2B71A…DD60DEA`）；开发者证书已签发并 `fnpack cert import` 成功（`subject CN=fnOS Development: dev_c9b8a7df2b (1867665370)`，有效期 2026-12-15→2027-12-15，本地状态 ready），材料放在仓库外 `D://飞牛开发者证书//`。试签 0.2.189 到 `_external/signed-fpk-test`，顶层已有 `META-INF/{checksums.json,developer.crt,signature.json}`，provenance `fnpack_sha256` 已是 1.3.4。**剩余**：`build_release.ps1` 区分发布/调试签名模式、校验成品 `META-INF`、CI 密钥注入与文档更新；未升版本、未重发 0.2.189。
+> **已完成（2026-12-15 · R655）**：R654 完成 fnpack 1.3.4、`cert import` 与本机证书就绪（subject `dev_c9b8a7df2b`，有效期 2026-12-15→2027-12-15，材料在仓库外 `D://飞牛开发者证书//`）。R655 完成剩余部分：`build_release.ps1` 默认发布模式（凭据就绪门禁 + `Assert-PackagedSignature` 校验证书指纹/`signature.json`/`checksums.json` 全覆盖）/显式 `-Unsigned` 调试模式（`--nosign`、无 `META-INF/`、provenance `publishable=false` + `UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION`）、provenance 签名字段、CI `verify.yml` 改 `-Unsigned`、`docs/DEPLOY_AND_VERIFY.md` §1.2/§2.3 证书导入与双模式/换证说明。`test_build_release_script.py` 新增 4 例（含 14 场景签名校验夹具），42 例 OK，变异验证通过。**未升版本、未重出 0.2.189**。
 
 - **位置**
   - `tools/fnpack.exe`（实测 `--help` 输出 `Version 1.2.3`，只有 `build`/`create` 两个子命令）
@@ -122,4 +122,4 @@
 ## 明确不在本清单内
 
 - 之前评估的 P1/P2 项（`TRIM_TEMP_LOGFILE` 错误通道、JS SDK 0.7.0 与 `openAppAuth` 授权链路、旧文档镜像与 `FNOS_API_EVALUATION.md` 失实、`os_min_version`/`changelog`、`service_port` 向导变量、`feature.app`、路径/鉴权 FAQ 复核、token 传参等）不在本次整理范围。
-- 第 1/2/4 项仍未授权实施；0.2.189（R653，2026-12-15）已按负责人指令出包、打 tag `v0.2.189` 并部署到 `.141`，但不改变第 1/2/4 项的待办状态。
+- 第 1 项已在 2026-12-15 按负责人「把第 1 项做完」指令实施（R654/R655）；第 2/4 项仍待立项实施。0.2.189（R653）已出包、打 tag `v0.2.189` 并部署到 `.141`，其 FPK 产出时签名为规则生效前。

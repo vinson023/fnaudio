@@ -41,9 +41,24 @@ $env:NODE_PATH = "tools/browser-e2e/node_modules"
 
 ### 1.2 签名材料
 
-`.secrets/release-signing.env` + `.secrets/fnaudio-release.jks`（已在仓库里，被 `.gitignore` 排除）。
+**APK**：`.secrets/release-signing.env` + `.secrets/fnaudio-release.jks`（已在仓库里，被 `.gitignore` 排除）。
 APK 必须用**同一个证书**，否则覆盖安装会报
 `INSTALL_FAILED_UPDATE_INCOMPATIBLE`，卸载重装又会丢登录态。
+
+**FPK（2026-12-14 起必须是开发者证书签名，fnpack 1.3.4）**：
+证书材料放在仓库外 `D:\飞牛开发者证书\`（`developer.key` / `developer.csr` / `developer.crt`），**不入库**；
+一张证书绑定开发者账号，同账号下的应用共用。证书由 `fnOS App Center CA` 签发，有效期一年。
+本机导入（写 `%APPDATA%\fnpack\certificates\`）：
+
+```text
+cd D:\飞牛开发者证书
+fnpack.exe cert import -key .\developer.key -crt .\developer.crt
+fnpack.exe cert status     # 应显示 Developer certificate is ready.
+```
+
+其中 `fnpack.exe` 取 `D:\fnAudio\tools\fnpack.exe`。
+换机或 CI 也可不导入，改由 `FNAUDIO_FNPACK_KEY` / `FNAUDIO_FNPACK_CERT` 两个环境变量（或
+`-SigningKey` / `-SigningCert` 参数）指向私钥与证书，两者必须同时提供。
 
 ### 1.3 目标环境
 
@@ -106,12 +121,38 @@ git status --porcelain -- src android-client    # 必须为空
 
 ### 2.3 FPK
 
+发布模式（默认，**上架/对外发布必须用这个**）：
+
 ```powershell
 & .\tools\build_release.ps1
 ```
 
+- 构建前要求签名凭据就绪：优先 `-SigningKey`/`-SigningCert` 或 `FNAUDIO_FNPACK_KEY`/`FNAUDIO_FNPACK_CERT`，
+  否则执行 `fnpack cert status` 检查已导入证书；不可用直接失败，不产出包。
+- 打包后校验 FPK 内 `META-INF/developer.crt`、`META-INF/signature.json`、`META-INF/checksums.json`：
+  证书 DER 的 SHA-256 必须等于 `signature.json` 的 `certificate_sha256`（若已知配置证书也须一致），
+  且 `checksums.json` 覆盖包内除 `META-INF/` 以外的每个文件且哈希匹配。
+- `SOURCE_PROVENANCE.json` 记录 `signing_mode=release`、`signature_status=signed`、
+  `signature_certificate_sha256`、`publishable=true`。
+
+本地调试模式（**未签名，不可提交/上架**）：
+
+```powershell
+& .\tools\build_release.ps1 -Unsigned
+```
+
+- 向 fnpack 传 `--nosign`，并校验产物确实没有 `META-INF/`；provenance 写
+  `signing_mode=debug`、`signature_status=unsigned`、`publishable=false` 与
+  `signing_note="UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION"`。
+- `-Unsigned` 不能与签名凭据同时使用；CI（`.github/workflows/verify.yml`）只跑这个模式。
+
 输出：`artifacts/<版本>/fnaudio-<版本>-fnpack.fpk`，同时写
 `SOURCE_MANIFEST.sha256`、`SOURCE_PROVENANCE.json`、`SHA256SUMS`。
+
+**证书更换 / 失效处理**：旧证书注销或到期后不能用旧证书签新版本。在 `D:\飞牛开发者证书\`
+放新 `developer.crt`（同一私钥换证只换 crt；换了新私钥则 key 与 crt 都要更新）后重新执行
+`fnpack cert import`，再按 2.3 重新打包；已发布版本不受影响。签名失败先跑 `fnpack cert status`
+看证书主体与有效期；发布模式的报错会指明是未导入证书、签名证书与配置不一致，还是 `META-INF`/校验和不完整。
 
 ### 2.4 APK（release 签名）
 
@@ -709,6 +750,7 @@ R603 的实测轨迹（`.2` 机器，10,880 首）：首扫全程 `found` 从 0 
   用 `Emulation.setDeviceMetricsOverride` 逐宽度改视口，量右边缘间距与实际生效的 `justify-content`
 - `tools/build_release.ps1` / `tools/build_android_release.ps1` —— 出包
 - `tools/load_signing_env.ps1` —— 注入签名变量后构建
+- `D:\飞牛开发者证书\` —— FPK 开发者证书材料（仓库外，不入库）
 - `tools/verify_release_evidence.ps1` —— 产物证据校验
 - `tools/adb_wireless.py` —— 无线调试端口发现
 - `tools/run_on_nas.py` —— SSH/SFTP 执行诊断脚本

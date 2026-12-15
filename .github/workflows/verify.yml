@@ -47,6 +47,10 @@ jobs:
         shell: pwsh
         run: .\android-client\gradlew.bat :app:assembleDebug
 
-      - name: Build and inspect fnpack release
+      - name: Build and inspect fnpack package (unsigned debug mode)
         shell: pwsh
-        run: .\tools\build_release.ps1
+        # No developer certificate is imported on hosted runners, so the release
+        # gate would fail by design.  -Unsigned marks provenance publishable=false;
+        # the release pipeline supplies FNAUDIO_FNPACK_KEY / FNAUDIO_FNPACK_CERT
+        # (or imports the certificate with fnpack cert import) and omits -Unsigned.
+        run: .\tools\build_release.ps1 -Unsigned

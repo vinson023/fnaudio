@@ -495,7 +495,8 @@ $payload | ConvertTo-Json -Compress
         script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
 
         self.assertIn('Join-Path $repoRoot "src"', script)
-        self.assertIn('& $FnpackPath build --directory $stageRoot', script)
+        self.assertIn('$fnpackBuildArgs = @("build", "--directory", $stageRoot)', script)
+        self.assertIn('& $FnpackPath @fnpackBuildArgs', script)
         self.assertIn('/XD tests __pycache__ /XF fnaudio.fpk *.pyc', script)
         self.assertIn('Remove-Item -LiteralPath $temporaryRoot -Recurse -Force', script)
 
@@ -1052,6 +1053,245 @@ $payload | ConvertTo-Json -Compress
         self.assertTrue(rows["CRLF_VALUE_DRIFT"].startswith("THREW:"), rows["CRLF_VALUE_DRIFT"])
         self.assertIn("install_type differs", rows["CRLF_VALUE_DRIFT"])
 
+    def test_signing_mode_is_release_by_default_with_an_explicit_unsigned_escape(self):
+        """R655: a submission-ready build is signed; unsigned is opt-in and marked."""
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
+        for expected in (
+            "[switch]$Unsigned",
+            "[string]$SigningKey",
+            "[string]$SigningCert",
+            '$signingMode = if ($Unsigned) { "debug" } else { "release" }',
+            '$fnpackBuildArgs += "--nosign"',
+            '$fnpackBuildArgs += @("--key", $signingKeyPath, "--cert", $signingCertPath)',
+            'FNAUDIO_FNPACK_KEY',
+            'FNAUDIO_FNPACK_CERT',
+            'signing credentials must be provided together',
+            '-Unsigned cannot be combined with -SigningKey/-SigningCert',
+            'Assert-FnpackSigningReady $FnpackPath | Out-Null',
+            'Assert-PackagedSignature $inspectionRoot $expectedSigningCertSha256',
+            'Assert-PackagedUnsigned $inspectionRoot',
+            'function Assert-PackagedSignature',
+            'function Assert-FnpackSigningReady',
+            'function Get-PemCertificateSha256',
+            'signing_mode = $signingMode',
+            'signature_status = if ($Unsigned) { "unsigned" } else { "signed" }',
+            'publishable = (-not $Unsigned)',
+            'UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION',
+            'Unsigned debug provenance must be marked not publishable.',
+        ):
+            self.assertIn(expected, script)
+        # The readiness gate runs before staging; the output checks run after unpacking.
+        self.assertLess(
+            script.index("Assert-FnpackSigningReady $FnpackPath | Out-Null"),
+            script.index('$fnpackBuildArgs = @("build", "--directory", $stageRoot)'),
+        )
+        self.assertLess(
+            script.index('$fnpackBuildArgs = @("build", "--directory", $stageRoot)'),
+            script.index('if ($Unsigned) {\n        Assert-PackagedUnsigned $inspectionRoot'),
+        )
+
+    def test_packaged_signature_gate_verifies_meta_inf_and_rejects_bad_packages(self):
+        """R655: the unpacked FPK signature block is verified, not merely counted."""
+        powershell = self._powershell()
+        if powershell is None:
+            self.skipTest("no PowerShell available to run the signature gate")
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
+        assert "function Assert-PackagedSignature" in script
+        helpers = (
+            script[script.index("function Get-Sha256Hex"):script.index("$repoRoot = ")]
+            + script[script.index("function Get-ManifestKeyPattern"):script.index("function Get-SourceManifestLines")]
+        )
+        self.assertIn("function Assert-PackagedUnsigned", helpers)
+        self.assertIn("function Assert-PackagedSignature", helpers)
+
+        cert_pem = '-----BEGIN CERTIFICATE-----\nMIIC7TCCAdWgAwIBAgIUUS6lYArGhwBZwQQYcgmw+Vgo52wwDQYJKoZIhvcNAQEL\nBQAwHzEdMBsGA1UEAwwUZm5hdWRpby10ZXN0LWZpeHR1cmUwHhcNMjYxMjE1MDkw\nNzA0WhcNMzYxMjEyMDkwNzA0WjAfMR0wGwYDVQQDDBRmbmF1ZGlvLXRlc3QtZml4\ndHVyZTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALl7KHsA3wZ3EN4s\nO0jXMVRvaRX06oPN+50rWRa0KwH04UPmrKLYxDX/9zLzvsV2EYCbZFt1HArQeSfL\nMqnt+I7y9I/QXyhPeBAptL8etRoDl+bg+Dc/Ntc+RELqrHVjeTEt6Tx6k1BRtr9N\nUvRWhPfiMvyxgUZA7w+DGG4PnghFCZGIcUXD4uSgVcDqNBRIU0r3sVzztI9MasLg\nVsemWXckt4Y/SJ5iHwcn/mnaPao1PD1u0Uysic35QSBZlUnng+nDw1LrtAvp0Eiv\nAkZ4R/QOh1GnX2VLSVK5UxPQ6W7TWUHZuIKKrc6TWha52SrwL4gqCM2K6AI9arXo\ncUrLP2kCAwEAAaMhMB8wHQYDVR0OBBYEFMTSlQLT6qqFSaoacotxjSnEACzpMA0G\nCSqGSIb3DQEBCwUAA4IBAQBDZ0RjjkIlKQTGBl+wQXiyPers3hHtjMEoKeVqBU27\n2j9WcQSOmnHY/LGfUOAUxicDWt6/C8lOQmPJSOVfiNnxIfuWafRNNrVHcCzgfutx\nLRqEfibg/mChuQ68+AC6iw1w4eKeV0GMnHRkkSLlJla4EK9aM9r5NeP/ilfkCf/1\n6rurUXCwzpKkpKcIOCiihMhjkGvUy2dZTs6tih2H1EsJoY+4bVYe8l9x0JBJtsm2\nxCVaDotvHOQke7loKED4MwrLUqmd2ZqllbRnDtIc9FyO1KM5I4s2zZaxcBwbnDn6\n7A2mbWuRfXA17SkQZ2Y+fBP+JMDeEXRTuWOFZ8U2ahWD\n-----END CERTIFICATE-----\n'
+        cert_hash = '0fe2cbfa2bab85062f0edc02fc65d749e7a326373995ec5538091dae807f5576'
+
+        def sha256(payload):
+            return hashlib.sha256(payload).hexdigest()
+
+        base_files = {
+            "manifest": b"appname=fnaudio\nversion=0.2.189\n",
+            "cmd/main": b"#!/bin/bash\n",
+            "app/server/server.py": b"print('x')\n",
+        }
+        signature = {
+            "version": 1,
+            "algorithm": "RSA-SHA256",
+            "certificate_sha256": cert_hash,
+            "signature": "AbCdEf==",
+        }
+        checksums = {
+            "version": 1,
+            "hash": "sha256",
+            "files": [{"path": name, "sha256": sha256(data)} for name, data in sorted(base_files.items())],
+        }
+        meta = {
+            "META-INF/developer.crt": cert_pem.encode("utf-8"),
+            "META-INF/signature.json": json.dumps(signature).encode("utf-8"),
+            "META-INF/checksums.json": json.dumps(checksums).encode("utf-8"),
+        }
+        variants = {
+            "VALID": dict(base_files, **meta),
+            "MISSING_SIGNATURE": {k: v for k, v in meta.items() if k != "META-INF/signature.json"},
+            "MISSING_CHECKSUMS": {k: v for k, v in meta.items() if k != "META-INF/checksums.json"},
+            "MISSING_CERT": {k: v for k, v in meta.items() if k != "META-INF/developer.crt"},
+            "TAMPERED_FILE": dict(base_files, **meta, **{"manifest": b"tampered\n"}),
+            "UNCOVERED_FILE": dict(base_files, **meta, **{"extra.txt": b"smuggled\n"}),
+            "MISSING_LISTED_FILE": {k: v for k, v in dict(base_files, **meta).items() if k != "cmd/main"},
+        }
+        bad_signature = dict(signature, certificate_sha256="00" * 32)
+        variants["CERT_MISMATCH"] = dict(base_files, **dict(meta, **{
+            "META-INF/signature.json": json.dumps(bad_signature).encode("utf-8")}))
+        bad_algorithm = dict(signature, algorithm="MD5")
+        variants["BAD_ALGORITHM"] = dict(base_files, **dict(meta, **{
+            "META-INF/signature.json": json.dumps(bad_algorithm).encode("utf-8")}))
+        escape_checksums = dict(checksums, files=checksums["files"] + [
+            {"path": "../outside.txt", "sha256": "11" * 32}])
+        variants["PATH_ESCAPE"] = dict(base_files, **dict(meta, **{
+            "META-INF/checksums.json": json.dumps(escape_checksums).encode("utf-8")}))
+        unsigned_with_meta = dict(base_files, **meta)
+
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(work), True)
+        for label, files in list(variants.items()) + [("UNSIGNED_WITH_META", unsigned_with_meta),
+                                                      ("UNSIGNED_OK", base_files)]:
+            for relative, payload in files.items():
+                target = work / label / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(payload)
+
+        driver = r"""
+$ErrorActionPreference = 'Stop'
+function Check-Signed([string]$label, [string]$root, [string]$expected) {
+    try {
+        $value = Assert-PackagedSignature $root $expected
+        Write-Output ($label + '=OK:' + $value)
+    } catch {
+        Write-Output ($label + '=THREW:' + $_.Exception.Message)
+    }
+}
+function Check-Unsigned([string]$label, [string]$root) {
+    try {
+        Assert-PackagedUnsigned $root
+        Write-Output ($label + '=OK')
+    } catch {
+        Write-Output ($label + '=THREW:' + $_.Exception.Message)
+    }
+}
+function Q([string]$name) { return (Join-Path '%(work)s' $name) }
+Check-Signed 'VALID' (Q 'VALID') '%(hash)s'
+Check-Signed 'VALID_NO_EXPECTED' (Q 'VALID') ''
+Check-Signed 'EXPECTED_MISMATCH' (Q 'VALID') ('00' * 32)
+Check-Signed 'MISSING_SIGNATURE' (Q 'MISSING_SIGNATURE') '%(hash)s'
+Check-Signed 'MISSING_CHECKSUMS' (Q 'MISSING_CHECKSUMS') '%(hash)s'
+Check-Signed 'MISSING_CERT' (Q 'MISSING_CERT') '%(hash)s'
+Check-Signed 'TAMPERED_FILE' (Q 'TAMPERED_FILE') '%(hash)s'
+Check-Signed 'UNCOVERED_FILE' (Q 'UNCOVERED_FILE') '%(hash)s'
+Check-Signed 'MISSING_LISTED_FILE' (Q 'MISSING_LISTED_FILE') '%(hash)s'
+Check-Signed 'CERT_MISMATCH' (Q 'CERT_MISMATCH') ''
+Check-Signed 'BAD_ALGORITHM' (Q 'BAD_ALGORITHM') ''
+Check-Signed 'PATH_ESCAPE' (Q 'PATH_ESCAPE') ''
+Check-Unsigned 'UNSIGNED_OK' (Q 'UNSIGNED_OK')
+Check-Unsigned 'UNSIGNED_WITH_META' (Q 'UNSIGNED_WITH_META')
+""" % {
+            "work": str(work).replace("'", "''"),
+            "hash": cert_hash,
+        }
+        probe = work / "signature-driver.ps1"
+        probe.write_text(helpers + driver, encoding="utf-8")
+        completed = subprocess.run(
+            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+            capture_output=True, text=True, errors="replace", timeout=120)
+        self.assertEqual(completed.returncode, 0,
+                         (completed.stdout or "") + (completed.stderr or ""))
+        rows = {}
+        for line in completed.stdout.splitlines():
+            name, separator, value = line.partition("=")
+            if separator:
+                rows[name] = value
+        self.assertEqual(rows.get("VALID"), "OK:" + cert_hash.upper(), completed.stdout)
+        self.assertEqual(rows.get("VALID_NO_EXPECTED"), "OK:" + cert_hash.upper(), completed.stdout)
+        self.assertEqual(rows.get("UNSIGNED_OK"), "OK", completed.stdout)
+        expectations = {
+            "EXPECTED_MISMATCH": "different developer certificate",
+            "MISSING_SIGNATURE": "META-INF/signature.json",
+            "MISSING_CHECKSUMS": "META-INF/checksums.json",
+            "MISSING_CERT": "META-INF/developer.crt",
+            "TAMPERED_FILE": "does not match its checksums.json SHA-256",
+            "UNCOVERED_FILE": "not covered by META-INF/checksums.json",
+            "MISSING_LISTED_FILE": "listed in checksums.json",
+            "CERT_MISMATCH": "does not match META-INF/developer.crt",
+            "BAD_ALGORITHM": "algorithm must be RSA-SHA256",
+            "PATH_ESCAPE": "invalid file path",
+            "UNSIGNED_WITH_META": "unexpectedly contains META-INF",
+        }
+        for label, fragment in expectations.items():
+            self.assertTrue(rows.get(label, "").startswith("THREW:"), (label, rows.get(label)))
+            self.assertIn(fragment, rows[label], (label, rows[label]))
+
+    def test_release_mode_refuses_to_build_when_no_certificate_is_ready(self):
+        """R655: release mode fails closed before staging if fnpack has no credential."""
+        powershell = self._powershell()
+        if powershell is None:
+            self.skipTest("PowerShell is required to exercise the signing gate")
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_root = Path(temporary)
+            log_path = temporary_root / "fnpack-calls.txt"
+            fake_fnpack = temporary_root / "fake-fnpack.cmd"
+            fake_fnpack.write_text(
+                "@echo off\r\n"
+                "echo %%*>>\"%s\"\r\n"
+                "if \"%%1\"==\"cert\" exit /b 3\r\n"
+                "exit /b 0\r\n" % str(log_path),
+                encoding="ascii")
+            output_root = temporary_root / "out"
+            completed = subprocess.run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                 "-File", str(root / "tools" / "build_release.ps1"),
+                 "-OutputRoot", str(output_root), "-FnpackPath", str(fake_fnpack)],
+                capture_output=True, text=True, errors="replace", timeout=120)
+            self.assertNotEqual(completed.returncode, 0)
+            combined = (completed.stdout or "") + (completed.stderr or "")
+            self.assertIn("No usable fnOS developer certificate is imported", combined)
+            calls = log_path.read_text(encoding="ascii") if log_path.exists() else ""
+            self.assertIn("cert status", calls)
+            self.assertNotIn("build", calls)
+            version_directory = output_root / (root / "VERSION").read_text(encoding="utf-8").strip()
+            self.assertEqual(list(version_directory.glob("*")) if version_directory.exists() else [], [])
+
+    def test_signing_arguments_are_validated_before_building(self):
+        powershell = self._powershell()
+        if powershell is None:
+            self.skipTest("PowerShell is required to exercise signing argument checks")
+        root = Path(__file__).resolve().parents[2]
+        script = str(root / "tools" / "build_release.ps1")
+        with tempfile.TemporaryDirectory() as temporary:
+            temporary_root = Path(temporary)
+            key = temporary_root / "developer.key"
+            cert = temporary_root / "developer.crt"
+            key.write_text("key", encoding="ascii")
+            cert.write_text('-----BEGIN CERTIFICATE-----\nMIIC7TCCAdWgAwIBAgIUUS6lYArGhwBZwQQYcgmw+Vgo52wwDQYJKoZIhvcNAQEL\nBQAwHzEdMBsGA1UEAwwUZm5hdWRpby10ZXN0LWZpeHR1cmUwHhcNMjYxMjE1MDkw\nNzA0WhcNMzYxMjEyMDkwNzA0WjAfMR0wGwYDVQQDDBRmbmF1ZGlvLXRlc3QtZml4\ndHVyZTCCASIwDQYJKoZIhvcNAQEBBQADggEPADCCAQoCggEBALl7KHsA3wZ3EN4s\nO0jXMVRvaRX06oPN+50rWRa0KwH04UPmrKLYxDX/9zLzvsV2EYCbZFt1HArQeSfL\nMqnt+I7y9I/QXyhPeBAptL8etRoDl+bg+Dc/Ntc+RELqrHVjeTEt6Tx6k1BRtr9N\nUvRWhPfiMvyxgUZA7w+DGG4PnghFCZGIcUXD4uSgVcDqNBRIU0r3sVzztI9MasLg\nVsemWXckt4Y/SJ5iHwcn/mnaPao1PD1u0Uysic35QSBZlUnng+nDw1LrtAvp0Eiv\nAkZ4R/QOh1GnX2VLSVK5UxPQ6W7TWUHZuIKKrc6TWha52SrwL4gqCM2K6AI9arXo\ncUrLP2kCAwEAAaMhMB8wHQYDVR0OBBYEFMTSlQLT6qqFSaoacotxjSnEACzpMA0G\nCSqGSIb3DQEBCwUAA4IBAQBDZ0RjjkIlKQTGBl+wQXiyPers3hHtjMEoKeVqBU27\n2j9WcQSOmnHY/LGfUOAUxicDWt6/C8lOQmPJSOVfiNnxIfuWafRNNrVHcCzgfutx\nLRqEfibg/mChuQ68+AC6iw1w4eKeV0GMnHRkkSLlJla4EK9aM9r5NeP/ilfkCf/1\n6rurUXCwzpKkpKcIOCiihMhjkGvUy2dZTs6tih2H1EsJoY+4bVYe8l9x0JBJtsm2\nxCVaDotvHOQke7loKED4MwrLUqmd2ZqllbRnDtIc9FyO1KM5I4s2zZaxcBwbnDn6\n7A2mbWuRfXA17SkQZ2Y+fBP+JMDeEXRTuWOFZ8U2ahWD\n-----END CERTIFICATE-----\n', encoding="ascii")
+            # One half of the credential pair alone is rejected.
+            only_key = subprocess.run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+                 "-SigningKey", str(key), "-OutputRoot", str(temporary_root / "out1")],
+                capture_output=True, text=True, errors="replace", timeout=120)
+            self.assertNotEqual(only_key.returncode, 0)
+            self.assertIn("signing credentials must be provided together",
+                          (only_key.stdout or "") + (only_key.stderr or ""))
+            # -Unsigned cannot be paired with credentials.
+            both = subprocess.run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script,
+                 "-Unsigned", "-SigningKey", str(key), "-SigningCert", str(cert),
+                 "-OutputRoot", str(temporary_root / "out2")],
+                capture_output=True, text=True, errors="replace", timeout=120)
+            self.assertNotEqual(both.returncode, 0)
+            self.assertIn("-Unsigned cannot be combined", (both.stdout or "") + (both.stderr or ""))
+
     def test_platform_all_requires_both_architectures_in_the_staged_payload(self):
         """R649: platform=all over a single-architecture payload must fail the build.
 
@@ -1073,7 +1313,7 @@ $payload | ConvertTo-Json -Compress
         self.assertIn('$platform = Get-ManifestValue $manifest "platform"', script)
         self.assertLess(
             script.index("Assert-StagedPlatformArchitectures $stageRoot $platform"),
-            script.index("& $FnpackPath build --directory $stageRoot"),
+            script.index('$fnpackBuildArgs = @("build", "--directory", $stageRoot)'),
             "the platform guard has to run before fnpack packs the staged tree",
         )
         start = script.index("function Get-ElfArchitecture(")

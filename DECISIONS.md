@@ -5,6 +5,13 @@
 
 ## 决策列表
 
+### D-067：第 1 项 FPK 签名门禁——默认发布签名、显式调试未签名、成品 META-INF 逐项验签
+
+- 状态：已实施（R655，2026-12-15；未升版本、未重出 0.2.189）
+- 背景：R654 已换 fnpack 1.3.4 并导入开发者证书，但 `build_release.ps1` 仍直接 `fnpack build --directory`，静态源与契约（`test_build_release_script.py`）都还按未签名写法；CI 无证书环境直接跑默认构建会失败。
+- 决策：① 默认发布模式：staging 前要求凭据就绪（`-SigningKey`/`-SigningCert` 或 `FNAUDIO_FNPACK_KEY`/`FNAUDIO_FNPACK_CERT`，否则 `fnpack cert status`），打包后必须通过 `Assert-PackagedSignature`（`META-INF/{developer.crt,signature.json,checksums.json}` 齐全、证书 DER SHA-256 = `signature.json.certificate_sha256` 且与已知配置证书一致、`checksums.json` 覆盖全部非 `META-INF` 文件且哈希匹配）；② 本地调试必须显式 `-Unsigned`：传 `--nosign`、断言无 `META-INF/`、provenance 写 `publishable=false`/`signing_note=UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION`；③ provenance 增 `signing_mode`/`signature_status`/`signature_certificate_sha256`/`publishable`/`signing_note`；CI `verify.yml` 改跑 `-Unsigned`；`docs/DEPLOY_AND_VERIFY.md` 补证书导入与双模式流程。
+- 影响：之后默认 `build_release.ps1` 产出必为签名包（需本机已导入证书或提供 key/cert），调试包与发布包在 provenance 一眼可分；`0.2.189` 产物仍是 R654 之前的未签名包，不在本次重出范围；第 2/4 项仍未实施。
+
 ### D-066：开发者证书与 fnpack 1.3.4 落地——证书材料放仓库外，签名由 fnpack 本地完成
 
 - 状态：已落地（R654，2026-12-15；未升版本、未重发）

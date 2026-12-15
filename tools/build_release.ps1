@@ -3,7 +3,17 @@ param(
     [string]$OutputRoot,
     [string]$FnpackPath,
     [switch]$KeepStage,
-    [switch]$AllowExistingArtifact
+    [switch]$AllowExistingArtifact,
+    # Signing policy (fnOS 2026-12-14 <app-signing>): a package submitted to the
+    # developer center must carry a developer-signature under META-INF/.  Release
+    # mode is the default and hard-fails when the output is not signed.  -Unsigned
+    # is the explicit local-debug escape hatch: it passes --nosign to fnpack, marks
+    # the provenance as not publishable, and must never be used for a submission.
+    # Credentials come from -SigningKey/-SigningCert or, for CI, from the
+    # FNAUDIO_FNPACK_KEY / FNAUDIO_FNPACK_CERT environment variables.
+    [switch]$Unsigned,
+    [string]$SigningKey,
+    [string]$SigningCert
 )
 
 $ErrorActionPreference = "Stop"
@@ -210,6 +220,139 @@ function Read-JsonFile([string]$Path, [string]$Label) {
     }
 }
 
+function Get-PemCertificateSha256([string]$Path) {
+    # fnpack records the certificate digest in META-INF/signature.json as the
+    # SHA-256 of the DER certificate.  Hashing the PEM file bytes instead would
+    # never match, so decode the base64 body first.
+    $text = Get-Content -LiteralPath $Path -Raw -Encoding ASCII
+    $match = [regex]::Match($text, '-----BEGIN CERTIFICATE-----([\s\S]*?)-----END CERTIFICATE-----')
+    if (-not $match.Success) {
+        throw "Developer certificate is not a PEM certificate: $Path"
+    }
+    $base64 = ($match.Groups[1].Value -replace '\s', '')
+    try {
+        $der = [Convert]::FromBase64String($base64)
+    }
+    catch {
+        throw "Developer certificate has an invalid base64 body: $Path"
+    }
+    $algorithm = [Security.Cryptography.SHA256]::Create()
+    try {
+        return ([BitConverter]::ToString($algorithm.ComputeHash($der))).Replace("-", "").ToUpperInvariant()
+    }
+    finally {
+        $algorithm.Dispose()
+    }
+}
+
+function Assert-FnpackSigningReady([string]$FnpackPath) {
+    # In release mode the default credential source is the certificate imported by
+    # `fnpack cert import`.  `fnpack cert status` exits non-zero when no usable
+    # certificate is present; catching it here fails the build before staging with
+    # an actionable message instead of letting fnpack emit an unsigned package.
+    $previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $statusOutput = (& $FnpackPath cert status 2>&1 | Out-String)
+        $statusExit = $LASTEXITCODE
+    }
+    finally {
+        $ErrorActionPreference = $previous
+    }
+    if ($statusExit -ne 0) {
+        $detail = ($statusOutput -replace '\s+', ' ').Trim()
+        throw ("No usable fnOS developer certificate is imported for release signing (fnpack cert status exit ${statusExit}: $detail). Import one with 'fnpack cert import -key <key> -crt <crt>', pass -SigningKey/-SigningCert or set FNAUDIO_FNPACK_KEY/FNAUDIO_FNPACK_CERT, or pass -Unsigned for a local debug build." )
+    }
+    return $statusOutput
+}
+
+function Assert-PackagedSignature([string]$InspectionRoot, [string]$ExpectedCertSha256 = "") {
+    # The release gate for an unpacked FPK: META-INF/{signature.json,checksums.json,
+    # developer.crt} must all be present, the certificate digest must match the one
+    # in signature.json (and the configured certificate when known), and every file
+    # in the package must be covered by checksums.json with a matching SHA-256.
+    # Returns the signing certificate's SHA-256 (uppercase hex).
+    $metaRoot = Join-Path $InspectionRoot "META-INF"
+    foreach ($required in @("signature.json", "checksums.json", "developer.crt")) {
+        Assert-NonEmptyFile (Join-Path $metaRoot $required) "Packaged signature file 'META-INF/$required'"
+    }
+    $certSha256 = Get-PemCertificateSha256 (Join-Path $metaRoot "developer.crt")
+    $signature = Read-JsonFile (Join-Path $metaRoot "signature.json") "Packaged signature.json"
+    if ([int]$signature.version -ne 1) {
+        throw "Packaged signature.json has an unsupported version."
+    }
+    if ([string]$signature.algorithm -ne "RSA-SHA256") {
+        throw "Packaged signature.json algorithm must be RSA-SHA256; got '$($signature.algorithm)'."
+    }
+    if ([string]$signature.signature -notmatch '^[A-Za-z0-9+/]+=*$') {
+        throw "Packaged signature.json has no valid RSA signature."
+    }
+    $declaredCertSha = ([string]$signature.certificate_sha256).ToUpperInvariant()
+    if ($declaredCertSha -notmatch '^[A-F0-9]{64}$') {
+        throw "Packaged signature.json has an invalid certificate_sha256."
+    }
+    if ($declaredCertSha -ne $certSha256) {
+        throw "Packaged signature.json certificate_sha256 does not match META-INF/developer.crt."
+    }
+    if ($ExpectedCertSha256 -and $certSha256 -ne $ExpectedCertSha256.ToUpperInvariant()) {
+        throw "Packaged FPK was signed by a different developer certificate than the configured one."
+    }
+    $checksums = Read-JsonFile (Join-Path $metaRoot "checksums.json") "Packaged checksums.json"
+    if ([int]$checksums.version -ne 1 -or [string]$checksums.hash -ne "sha256") {
+        throw "Packaged checksums.json has an unsupported version or hash algorithm."
+    }
+    $entries = @($checksums.files)
+    if ($entries.Count -eq 0) {
+        throw "Packaged checksums.json has no file entries."
+    }
+    # Get-Item resolves 8.3 short components (ADMINI~1) to the long spelling that
+    # Get-ChildItem FullName uses, so both sides of the slice agree.
+    $inspectionRootLeaf = (Get-Item -LiteralPath $InspectionRoot).FullName
+    $baseRoot = $inspectionRootLeaf.TrimEnd([char]'\', [char]'/') + '\'
+    $recorded = @{}
+    foreach ($entry in $entries) {
+        $relative = ([string]$entry.path).Replace('\', '/')
+        if (-not $relative -or $relative.StartsWith('/') -or $relative -match '(^|/)\.\.(/|$)' -or $relative.StartsWith('META-INF/')) {
+            throw "Packaged checksums.json has an invalid file path: '$relative'."
+        }
+        if ($recorded.ContainsKey($relative)) {
+            throw "Packaged checksums.json lists '$relative' more than once."
+        }
+        $expectedHash = ([string]$entry.sha256).ToUpperInvariant()
+        if ($expectedHash -notmatch '^[A-F0-9]{64}$') {
+            throw "Packaged checksums.json has an invalid sha256 for '$relative'."
+        }
+        $filePath = Join-Path $InspectionRoot ($relative.Replace('/', '\'))
+        Assert-NonEmptyFile $filePath "Packaged file '$relative' listed in checksums.json"
+        $fullPath = (Get-Item -LiteralPath $filePath).FullName
+        if (-not $fullPath.StartsWith($baseRoot, [System.StringComparison]::OrdinalIgnoreCase)) {
+            throw "Packaged checksums.json path escapes the package root: '$relative'."
+        }
+        $actualHash = Get-Sha256Hex -Path $fullPath
+        if ($actualHash -ne $expectedHash) {
+            throw "Packaged file '$relative' does not match its checksums.json SHA-256."
+        }
+        $recorded[$relative] = $true
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $inspectionRootLeaf -Recurse -File -Force) {
+        $relative = $file.FullName.Substring($baseRoot.Length).Replace('\', '/')
+        if ($relative.StartsWith('META-INF/')) { continue }
+        if (-not $recorded.ContainsKey($relative)) {
+            throw "Packaged file '$relative' is not covered by META-INF/checksums.json."
+        }
+    }
+    return $certSha256
+}
+
+function Assert-PackagedUnsigned([string]$InspectionRoot) {
+    # --nosign is only for local debugging.  If fnpack still emits META-INF the
+    # artifact is signed, and recording it as unsigned would misstate provenance.
+    $metaRoot = Join-Path $InspectionRoot "META-INF"
+    if (Test-Path -LiteralPath $metaRoot) {
+        throw "Packaged FPK unexpectedly contains META-INF although --nosign was requested."
+    }
+}
+
 function Get-SourceManifestLines([string]$Root) {
     $baseLength = $Root.TrimEnd([char]'\', [char]'/' ).Length + 1
     return @(
@@ -306,6 +449,41 @@ foreach ($path in @($sourceRoot, $manifestPath, $serverPath, $versionModulePath,
     }
 }
 
+$signingMode = if ($Unsigned) { "debug" } else { "release" }
+$signingKeyPath = $SigningKey
+if (-not $signingKeyPath) { $signingKeyPath = [Environment]::GetEnvironmentVariable("FNAUDIO_FNPACK_KEY") }
+$signingCertPath = $SigningCert
+if (-not $signingCertPath) { $signingCertPath = [Environment]::GetEnvironmentVariable("FNAUDIO_FNPACK_CERT") }
+if ($signingKeyPath -and -not $signingCertPath) {
+    throw "-SigningKey/FNAUDIO_FNPACK_KEY requires -SigningCert/FNAUDIO_FNPACK_CERT; signing credentials must be provided together."
+}
+if ($signingCertPath -and -not $signingKeyPath) {
+    throw "-SigningCert/FNAUDIO_FNPACK_CERT requires -SigningKey/FNAUDIO_FNPACK_KEY; signing credentials must be provided together."
+}
+if ($signingKeyPath) {
+    $signingKeyPath = (Resolve-Path -LiteralPath $signingKeyPath).Path
+    $signingCertPath = (Resolve-Path -LiteralPath $signingCertPath).Path
+    Assert-NonEmptyFile $signingKeyPath "Developer signing key"
+    Assert-NonEmptyFile $signingCertPath "Developer certificate"
+    if ($Unsigned) {
+        throw "-Unsigned cannot be combined with -SigningKey/-SigningCert (or FNAUDIO_FNPACK_KEY/FNAUDIO_FNPACK_CERT)."
+    }
+}
+$expectedSigningCertSha256 = ""
+if (-not $Unsigned) {
+    if ($signingCertPath) {
+        $expectedSigningCertSha256 = Get-PemCertificateSha256 $signingCertPath
+    }
+    else {
+        $importedCertPath = Join-Path ([Environment]::GetFolderPath("ApplicationData")) "fnpack\certificates\developer.crt"
+        if (Test-Path -LiteralPath $importedCertPath -PathType Leaf) {
+            $expectedSigningCertSha256 = Get-PemCertificateSha256 $importedCertPath
+        }
+    }
+}
+
+
+
 $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8
 if ((Get-ManifestValue $manifest "appname") -ne "fnaudio") {
     throw "src/manifest appname must be fnaudio."
@@ -354,6 +532,13 @@ if (-not $AllowExistingArtifact) {
             throw "Release output already exists: $publicationPath. Refusing to overwrite; pass -AllowExistingArtifact only for an intentional rebuild."
         }
     }
+}
+# Fail before staging when release mode has no usable signing credential.
+if (-not $Unsigned -and -not $signingKeyPath) {
+    Assert-FnpackSigningReady $FnpackPath | Out-Null
+}
+if ($Unsigned) {
+    Write-Warning "Unsigned debug build: the FPK will not be accepted for submission (debug only)."
 }
 $temporaryRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("fnaudio-release-" + [guid]::NewGuid().ToString("N"))
 $stageRoot = Join-Path $temporaryRoot "src"
@@ -426,6 +611,11 @@ try {
         staged_file_count = $sourceManifestLines.Count
         source_manifest_sha256 = $sourceManifestSha256
         fnpack_sha256 = $fnpackSha256
+        signing_mode = $signingMode
+        signature_status = if ($Unsigned) { "unsigned" } else { "signed" }
+        signature_certificate_sha256 = ""
+        publishable = (-not $Unsigned)
+        signing_note = if ($Unsigned) { "UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION" } else { "" }
         artifact_sha256 = ""
         git_commit = $gitProvenance.commit
         git_worktree_dirty = $gitProvenance.worktree_dirty
@@ -435,9 +625,16 @@ try {
         git_untracked_inputs = $gitProvenance.untracked_inputs
     } | ConvertTo-Json | Set-Content -LiteralPath $provenancePath -Encoding UTF8
 
+    $fnpackBuildArgs = @("build", "--directory", $stageRoot)
+    if ($Unsigned) {
+        $fnpackBuildArgs += "--nosign"
+    }
+    elseif ($signingKeyPath) {
+        $fnpackBuildArgs += @("--key", $signingKeyPath, "--cert", $signingCertPath)
+    }
     Push-Location -LiteralPath $stageRoot
     try {
-        & $FnpackPath build --directory $stageRoot
+        & $FnpackPath @fnpackBuildArgs
         if ($LASTEXITCODE -ne 0) {
             throw "fnpack build failed with exit code $LASTEXITCODE."
         }
@@ -495,6 +692,12 @@ try {
         throw "Packaged FPK must retain the gzip container required by fnOS."
     }
 
+    if ($Unsigned) {
+        Assert-PackagedUnsigned $inspectionRoot
+    }
+    else {
+        $packagedCertSha256 = Assert-PackagedSignature $inspectionRoot $expectedSigningCertSha256
+    }
     $privilegePath = Join-Path $inspectionRoot "config\privilege"
     $privilege = Read-JsonFile $privilegePath "Packaged privilege config"
     if ($privilege.defaults.'run-as' -ne "root") {
@@ -592,6 +795,9 @@ try {
     }
     $provenance = Read-JsonFile $provenancePath "Release source provenance"
     $provenance.artifact_sha256 = $sha256
+    if (-not $Unsigned) {
+        $provenance.signature_certificate_sha256 = $packagedCertSha256
+    }
     $provenance | ConvertTo-Json | Set-Content -LiteralPath $provenancePath -Encoding UTF8
     Assert-NonEmptyFile $sourceManifestPath "Release source manifest"
     $provenance = Read-JsonFile $provenancePath "Release source provenance"
@@ -603,6 +809,18 @@ try {
     }
     if ([string]$provenance.fnpack_sha256 -notmatch '^[A-F0-9]{64}$') {
         throw "Release source provenance is missing a valid fnpack SHA-256."
+    }
+    $expectedSignatureStatus = if ($Unsigned) { "unsigned" } else { "signed" }
+    if ([string]$provenance.signing_mode -ne $signingMode -or [string]$provenance.signature_status -ne $expectedSignatureStatus) {
+        throw "Release source provenance signing fields do not match the build mode."
+    }
+    if ($Unsigned) {
+        if ($provenance.publishable -eq $true -or [string]$provenance.signing_note -ne "UNSIGNED DEBUG BUILD - NOT FOR SUBMISSION") {
+            throw "Unsigned debug provenance must be marked not publishable."
+        }
+    }
+    elseif ([string]$provenance.signature_certificate_sha256 -notmatch '^[A-F0-9]{64}$' -or [string]$provenance.publishable -ne $true) {
+        throw "Signed release provenance is missing its signature certificate digest."
     }
     if ([string]$provenance.artifact_sha256 -notmatch '^[A-F0-9]{64}$' -or $provenance.artifact_sha256 -ne $sha256) {
         throw "Release source provenance does not match the final FPK SHA-256."
@@ -642,6 +860,8 @@ try {
         Version = $version
         Artifact = $artifactPath
         SHA256 = $sha256
+        SigningMode = $signingMode
+        SignatureStatus = if ($Unsigned) { "unsigned-debug-only" } else { "signed" }
         SourceManifest = $publishedManifestPath
         Provenance = $publishedProvenancePath
         Validated = $true
