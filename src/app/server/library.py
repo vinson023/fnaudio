@@ -58,6 +58,7 @@ from scan_control import ScanCancelled, ScanDeadline, ScanTimedOut, check_scan_d
 from scan_reuse_policy import can_reuse_cached_item
 from library_index_handover import find_reuse_items as find_legacy_reuse_items
 from scan_error_policy import append_scan_error, scan_error_text, snapshot_scan_errors
+from library_unreadable_policy import append_unreadable_sample, snapshot_unreadable_samples
 from metadata_text import artist_title_from_filename, clean_tag, cue_time_seconds, cue_value, display_name, normalize_probe_tags, parse_track_number
 
 
@@ -223,6 +224,8 @@ SCAN_STATE = {
     "scanned": 0,
     "found": 0,
     "errors": [],
+    "unreadable_count": 0,
+    "unreadable_paths": [],
 }
 SCAN_LOCK = threading.Lock()
 SCAN_REQUEST_LOCK = threading.Lock()
@@ -550,6 +553,14 @@ def record_scan_error(path, message):
     SCAN_STATE["errors"] = append_scan_error(SCAN_STATE.setdefault("errors", []), path, message)
 
 
+def record_unreadable_track(path):
+    """Count one audio file the service account cannot read and keep a bounded sample."""
+    SCAN_STATE["unreadable_count"] = safe_counter(SCAN_STATE.get("unreadable_count", 0)) + 1
+    SCAN_STATE["unreadable_paths"] = append_unreadable_sample(
+        SCAN_STATE.setdefault("unreadable_paths", []), path
+    )
+
+
 def read_m4a_cover(path, config=None):
     cover = read_mp4_covr_cover(path)
     if cover[1]:
@@ -807,6 +818,7 @@ def scan_library(root, previous_items=None, config=None, deadline=None, found_of
     if not is_allowed_library_path(root) or not os.path.isdir(root):
         return items, ""
     cue_audio_paths = set()
+    cue_audio_checked = set()
     SCAN_STATE["phase"] = "扫描 CUE"
     for base, directories, files in os.walk(root):
         directories[:] = [name for name in directories if name != "fnaudio-transcode"]
@@ -840,7 +852,11 @@ def scan_library(root, previous_items=None, config=None, deadline=None, found_of
                     signature_parts.append(signature_token_for_stat(audio_path, stat))
                 except OSError:
                     record_scan_error(audio_path, "无法读取 CUE 音频文件状态")
-                    pass
+                    continue
+                if audio_path not in cue_audio_checked:
+                    cue_audio_checked.add(audio_path)
+                    if not os.access(audio_path, os.R_OK):
+                        record_unreadable_track(audio_path)
         SCAN_STATE["phase"] = "扫描音频文件"
         for filename in files:
             check_scan_deadline(deadline)
@@ -862,6 +878,11 @@ def scan_library(root, previous_items=None, config=None, deadline=None, found_of
             except OSError:
                 record_scan_error(full, "无法读取文件状态")
                 continue
+            # A file that exists but cannot be read by the service account still
+            # enters the index; count it so the status endpoint can warn that
+            # playback will fail until the permissions are repaired.
+            if not os.access(full, os.R_OK):
+                record_unreadable_track(full)
             signature_parts.append(signature_token_for_stat(full, stat))
             cached = previous.get(full)
             if can_reuse_cached_item(cached, stat.st_size, stat.st_mtime_ns, METADATA_VERSION):
@@ -1096,6 +1117,8 @@ def library_status(config):
         "scanned": safe_counter(_scan_state_value("scanned", 0)),
         "found": safe_counter(_scan_state_value("found", 0)),
         "errors": snapshot_scan_errors(_scan_state_value("errors")),
+        "unreadable_count": safe_counter(_scan_state_value("unreadable_count", 0)),
+        "unreadable_paths": snapshot_unreadable_samples(_scan_state_value("unreadable_paths")),
         "cache_failures": library_cache_failure_status(),
         "index_persist": library_persist_retry_status(),
         "storage": library_storage_status(config),
@@ -1386,6 +1409,8 @@ def refresh_library_if_changed(config, force=False, change_monitor=None, _refres
         SCAN_STATE["scanned"] = 0
         SCAN_STATE["found"] = 0
         SCAN_STATE["errors"] = []
+        SCAN_STATE["unreadable_count"] = 0
+        SCAN_STATE["unreadable_paths"] = []
         monitor = change_monitor if change_monitor is not None else LIBRARY_CHANGE_MONITOR
         monitor_generation = monitor.generation() if monitor is not None and monitor.available else None
         previous_signature = FS_CACHE["signature"]

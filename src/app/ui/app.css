@@ -1504,6 +1504,7 @@ dialog{width:min(520px,calc(100vw - 30px));padding:22px;background:var(--ui-surf
 @media(max-width:760px){.library-path-picker{flex-wrap:wrap}.settings-inline-feedback{flex:1 1 100%}}
 
 .library-load-error{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin:10px 0;border:1px solid var(--ui-danger);border-radius:8px;background:var(--ui-danger-bg);color:var(--ui-danger);font-size:13px}.library-load-error[hidden]{display:none}
+.library-unreadable-banner{display:flex;align-items:center;gap:8px;padding:10px 14px;margin:8px 0 2px;border:1px solid var(--ui-warning);border-radius:8px;background:var(--ui-warning-bg);color:var(--ui-warning);font-size:13px;line-height:1.5}.library-unreadable-banner[hidden]{display:none}
 /* Keep save-row status text centered with the button label on narrow WebViews. */
 .settings-inline-feedback{display:inline-flex!important;align-items:center!important;min-height:34px!important}
 

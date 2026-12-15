@@ -5,6 +5,13 @@
 
 ## 决策列表
 
+### D-070：曲库不可读曲目提示——扫描计数 + 状态字段 + 主界面横幅
+
+- 状态：已实施代码与单测（R661，2026-12-15）；未升版本、未出包、未部署。
+- 背景：0.2.190 降权后在 `.141` 实测发现，扫描只 `os.stat` 会把包用户读不了的音频照常入库，`/media/<id>` 才 404，界面只表现为播放失败（D-069；`.141` 117 个文件的 TrimACL 已在 R659 修复）。
+- 决策：① 扫描时对每个音频文件（含 CUE 引用源文件并按路径去重）在 `os.stat` 后用 `os.access(path, os.R_OK)` 判定；不可读仍照旧入库，但计入 `SCAN_STATE["unreadable_count"]` 并保存样例路径（`server/library_unreadable_policy.py`：最多 10 条、单条 512 字符，非文本不字符串化；`refresh_library_if_changed` 扫描开始重置）。② `/api/library/status` 新增 `unreadable_count` 与 `unreadable_paths`（`safe_counter` + 有界快照）。③ 主内容区新增 `#libraryUnreadableBanner`（`role=status`/`aria-live=polite`/默认 `hidden`，warning 令牌样式），由 `updateLibraryStatusDecorations` 渲染「N 首歌曲文件当前不可读，请确认应用中心『可访问文件』已授权音乐目录，并在文件管理器中修复文件权限后重新扫描」；设置「目录健康」由 `renderLibraryHealth` 同步显示「N 首歌曲不可读」与详情并点亮 `is-error`。④ 不改变 root/包用户声明与原有索引/播放语义。
+- 测试：`test_library_unreadable_policy.py`（4 例）、`test_library_unreadable_scan.py`（5 例：0/部分/全部不可读、样例上限与计数继续增长、刷新重置）、`test_ui_library_unreadable_banner.js`（静态约束 + VM 行为）；变异验证把 `record_unreadable_track` 置空后扫描测试 3 例失败。门禁：Python 3642 例（skipped=7）、JS 147/147、e2e 114/114，清单 935 条。
+
 ### D-069：0.2.190（`run-as: package`、签名 FPK）发布与 `.141` 真机回归结论
 
 - 状态：已出包并部署到 `.141`（fnOS 1.2.1202，2026-12-15，R658；版本 0.2.190 / versionCode 448，提交 `3b9e00a1`，已推送）；已打注解标签 `v0.2.190`（指向 `3b9e00a1`）并创建 GitHub Release（R660，2026-12-15，Latest）。

@@ -2327,6 +2327,8 @@ function renderLibraryHealth() {
   const exists = roots.length ? roots.some(entry => entry.exists) : status.exists === true;
   const readable = roots.length ? usable.length > 0 : status.readable === true;
   const scanning = status.scanning === true;
+  const rawUnreadable = Number(status.unreadable_count || 0);
+  const unreadableCount = Number.isFinite(rawUnreadable) && rawUnreadable > 0 ? Math.floor(rawUnreadable) : 0;
   // Treat a missing library_path the same as an empty one as long as the server
   // did send the list: older payloads omit the singular field.
   const unconfigured = hasPayload && !status.library_path && paths.length === 0;
@@ -2337,6 +2339,7 @@ function renderLibraryHealth() {
   else if (roots.length && !usable.length) stateText = exists ? "目录不可读" : "目录不存在";
   else if (broken.length) stateText = `${broken.length} 个目录不可用`;
   else if (status.last_error) stateText = "最近一次扫描有错误";
+  else if (unreadableCount > 0) stateText = `${unreadableCount} 首歌曲不可读`;
   else stateText = "目录正常";
   const rootCount = Math.max(paths.length, roots.length);
   // The path cell is a single nowrap line with an ellipsis, so a list of roots
@@ -2353,15 +2356,19 @@ function renderLibraryHealth() {
     : "";
   const baseDetail = !hasPayload ? "还没有读取到音乐库状态，稍候会自动重试。" : (status.last_error || (scanning ? `已检查 ${Number(status.scanned || 0)} 个文件，已发现 ${Number(status.found || 0)} 首歌曲。` : (unconfigured ? "还没有配置音乐目录，选择目录后即可扫描并收录歌曲。" : `${rootCount} 个配置目录，支持 ${Array.isArray(status.supported_formats) ? status.supported_formats.length : 0} 种格式。`)));
   const detail = hasPayload && !unconfigured && brokenText ? `${baseDetail} ${brokenText}` : baseDetail;
+  const unreadableText = unreadableCount > 0
+    ? `另有 ${unreadableCount} 首歌曲文件当前不可读，请确认应用中心『可访问文件』已授权音乐目录，并在文件管理器中修复文件权限后重新扫描。`
+    : "";
+  const fullDetail = unreadableText ? `${detail} ${unreadableText}` : detail;
   setTextContentIfChanged($("libraryHealthStatus"), stateText);
   setTextContentIfChanged($("libraryHealthPath"), pathText);
   setTextContentIfChanged($("libraryHealthCount"), `${count} 首`);
   setTextContentIfChanged($("libraryHealthLastScan"), lastScanText);
-  setTextContentIfChanged($("libraryHealthDetail"), detail);
+  setTextContentIfChanged($("libraryHealthDetail"), fullDetail);
   // Two states stay out of the danger fill: "no directory configured yet" is a
   // first-run state, and "no payload yet" is a request that has not answered.
   // Painting either one red made a healthy install look broken.
-  health.classList.toggle("is-error", hasPayload && !unconfigured && (broken.length > 0 || Boolean(status.last_error)));
+  health.classList.toggle("is-error", hasPayload && !unconfigured && (broken.length > 0 || Boolean(status.last_error) || unreadableCount > 0));
   health.classList.toggle("is-scanning", scanning);
   const button = $("libraryScanNowBtn");
   if (button) {
@@ -7292,6 +7299,16 @@ function updateLibraryStatusDecorations() {
   const loadError = $("libraryLoadError");
   if (loadError) loadError.hidden = !state.libraryLoadError;
   setTextContentIfChanged($("libraryLoadErrorText"), state.libraryLoadError || "");
+  // Files the service account cannot read stay in the index, so opening the
+  // library looks normal until playback 404s.  Surface the scanner's count as
+  // one persistent banner naming the permission repair instead.
+  const rawUnreadable = Number(state.libraryStatus?.unreadable_count || 0);
+  const unreadableCount = Number.isFinite(rawUnreadable) && rawUnreadable > 0 ? Math.floor(rawUnreadable) : 0;
+  const unreadableBanner = $("libraryUnreadableBanner");
+  setTextContentIfChanged($("libraryUnreadableBannerText"), unreadableCount > 0
+    ? `${unreadableCount} 首歌曲文件当前不可读，请确认应用中心『可访问文件』已授权音乐目录，并在文件管理器中修复文件权限后重新扫描`
+    : "");
+  if (unreadableBanner) unreadableBanner.hidden = unreadableCount <= 0;
   const serverPortValue = $("serverPortValue");
   setTextContentIfChanged(serverPortValue, state.libraryStatus?.server_port || "--");
   setTextContentIfChanged($("allCount"), libraryCount(state.libraryStatus?.count));
