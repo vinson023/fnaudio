@@ -1,6 +1,13 @@
 #!/bin/bash
 umask 077
 install -d -m 700 "${TRIM_PKGETC}" "${TRIM_PKGVAR}"
+# fnOS shows TRIM_TEMP_LOGFILE to the user when saving settings fails (FAQ
+# 「原生应用启动失败时，如何向用户说明原因？」). Short, actionable, no secrets.
+report_user_error() {
+  if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then
+    printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
+  fi
+}
 PYTHON_BIN="/var/apps/python312/target/bin/python3"
 
 requested_server_port="${wizard_server_port:-}"
@@ -25,16 +32,18 @@ server_port="${requested_server_port:-${current_server_port:-53199}}"
 case "${server_port}" in
   ''|*[!0-9]*)
     echo "服务端口必须是数字。"
+    report_user_error "配置保存失败：服务端口必须是数字，请填写 1024 到 65535 之间的端口。"
     exit 1
     ;;
 esac
 if [ "${server_port}" -lt 1024 ] || [ "${server_port}" -gt 65535 ]; then
   echo "服务端口必须在 1024 到 65535 之间。"
+  report_user_error "配置保存失败：服务端口必须在 1024 到 65535 之间，请修改后重试。"
   exit 1
 fi
 
 if [ "${server_port}" != "${current_server_port:-}" ]; then
-  "${PYTHON_BIN}" - "${server_port}" <<'PY'
+  port_check_output="$("${PYTHON_BIN}" - "${server_port}" <<'PY'
 import socket
 import sys
 
@@ -47,7 +56,13 @@ with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         print("服务端口 %s 已被占用，请选择其他未占用端口。" % port)
         raise SystemExit(1)
 PY
-  [ "$?" -eq 0 ] || exit 1
+)"
+  port_check_status=$?
+  if [ "${port_check_status}" -ne 0 ]; then
+    report_user_error "${port_check_output:-配置保存失败：服务端口 ${server_port} 不可用，请更换服务端口后重试。}"
+    [ -n "${port_check_output}" ] && printf '%s\n' "${port_check_output}" >&2
+    exit 1
+  fi
 fi
 
 export FNAUDIO_SERVER_PORT="${server_port}"
@@ -78,10 +93,12 @@ except Exception:
 PY
 then
   echo "无法更新配置文件。" >&2
+  report_user_error "配置保存失败：无法更新配置文件，请检查配置目录权限后重试。"
   exit 1
 fi
 if ! chmod 600 "${TRIM_PKGETC}/config.json"; then
   echo "无法设置配置文件权限。" >&2
+  report_user_error "配置保存失败：无法设置配置文件权限，请检查配置目录权限后重试。"
   exit 1
 fi
 # Do not rewrite manifest.service_port. The CGI proxy consumes the private
@@ -92,16 +109,19 @@ if [ ! -d "${UI_ROOT}" ] && [ -d "${TRIM_APPDEST}/ui" ]; then
 fi
 if ! mkdir -p "${UI_ROOT}"; then
   echo "无法创建 UI 运行目录。" >&2
+  report_user_error "配置保存失败：无法创建应用运行目录，请检查应用目录权限后重试。"
   exit 1
 fi
 service_port_tmp="${UI_ROOT}/service_port.json.tmp.$$"
 if ! printf '{"server_port":%s}\n' "${server_port}" > "${service_port_tmp}" || ! mv -f -- "${service_port_tmp}" "${UI_ROOT}/service_port.json"; then
   rm -f -- "${service_port_tmp}"
   echo "无法写入 service_port.json。" >&2
+  report_user_error "配置保存失败：无法写入端口配置文件，请检查应用运行目录权限后重试。"
   exit 1
 fi
 if ! chmod 644 "${UI_ROOT}/service_port.json"; then
   echo "无法设置 service_port.json 权限。" >&2
+  report_user_error "配置保存失败：无法设置端口配置文件权限，请检查应用运行目录权限后重试。"
   exit 1
 fi
 exit 0

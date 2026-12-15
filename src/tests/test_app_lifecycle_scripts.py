@@ -182,10 +182,27 @@ class AppLifecycleScriptTests(unittest.TestCase):
     def test_main_starts_server_without_second_shell_parsing(self):
         root = self.project_root()
         main = (root / "src" / "cmd" / "main").read_text(encoding="utf-8")
-        self.assertIn('cmd=(env "TRIM_API_TOKEN=${TRIM_API_TOKEN:-}"', main)
+        self.assertIn('cmd=("${PYTHON_BIN}" "${APP_ROOT}/server.py"', main)
         self.assertIn('nohup "${cmd[@]}" >> "${LOG_FILE}" 2>&1 &', main)
         self.assertNotIn('CMD="TRIM_API_TOKEN=', main)
         self.assertNotIn('nohup bash -c "${CMD}"', main)
+
+    def test_main_does_not_expose_api_token_in_child_argv(self):
+        # R652: `env "TRIM_API_TOKEN=..." python3 server.py` put the fnOS API
+        # token into the child's argv, which any local user can read from
+        # /proc/<pid>/cmdline.  The child inherits the variable from the
+        # environment instead; the startup log still says whether it is present
+        # without ever printing its value.
+        root = self.project_root()
+        main = (root / "src" / "cmd" / "main").read_text(encoding="utf-8")
+        cmd_line = next(line for line in main.splitlines() if line.strip().startswith("cmd=("))
+        self.assertNotIn("TRIM_API_TOKEN", cmd_line)
+        self.assertNotIn('"TRIM_API_TOKEN=', main)
+        self.assertNotIn("env TRIM_API_TOKEN", main)
+        self.assertIn('if [ -n "${TRIM_API_TOKEN:-}" ]; then', main)
+        self.assertIn('log_msg "Starting fnAudio with fnOS API token available"', main)
+        self.assertIn('log_msg "Starting fnAudio without fnOS API token"', main)
+        self.assertNotIn('TRIM_API_TOKEN:-}" "${PYTHON_BIN}"', main)
 
     def test_main_reports_startup_timeout_as_failure_and_checks_port_persistence(self):
         root = self.project_root()

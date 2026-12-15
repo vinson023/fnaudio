@@ -51,11 +51,16 @@ Official references consulted:
 
 ## 3. Relationship to Existing fnAudio Implementation
 
-fnAudio already follows the official application-facing path for its current
-need: `config/resource` declares `trim.file.sharedAccess`, and
-`src/app/server/fnos_api.py` sends a scoped, token-authenticated request to the
-fnOS local open-gateway socket. It uses that capability only to query and
-remove shared accessible music folders.
+fnAudio does not call the fnOS open API today. `config/resource` declares the
+shared folders `fnaudio/music` and `fnaudio/data` plus one scope,
+`trim.file.userAccess` (the older note here said `trim.file.sharedAccess` and
+named a `src/app/server/fnos_api.py` socket client; neither exists in the tree).
+Music roots are entered in the install/config wizard or settings and stored in
+`@appconf/fnaudio/config.json`, and the browser and Android clients reach the
+service through the CGI entry (`src/app/ui/index.cgi` / `cgi_proxy.py`). The
+2026-12-14 developer documentation drops that CGI model in favour of a unified
+gateway; the old entry still works on fnOS 1.2.1202 (D-063), and the migration
+is tracked as item 4 in `docs/FNOS_SDK_2026-12-14_ACTION_LIST.md`.
 
 The third-party service cannot replace that design without making fnAudio
 depend on a second application, a Node.js runtime, an HTTP management port,

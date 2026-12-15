@@ -5,6 +5,14 @@
 
 ## 决策列表
 
+### D-064：生命周期失败原因写入 TRIM_TEMP_LOGFILE；manifest 补 `os_min_version`/`changelog`；`TRIM_API_TOKEN` 不再进子进程 argv
+
+- 状态：已实现（R652，2026-12-15；未升版本、未出包）
+- 背景：2026-12-14 开发文档对比出的 P1 项里，有三处不依赖开发者账号、也不需要真机回归：① FAQ「原生应用启动失败时，如何向用户说明原因？」要求失败时把清晰原因写进 `TRIM_TEMP_LOGFILE` 再非零退出，而项目 4 个生命周期脚本只写 stderr 或 `info.log`，App Center 只会报「执行脚本出错且原因未知」；② manifest 文档要求按实测填 `os_min_version`、补面向用户的 `changelog`；③ `cmd/main` 用 `env "TRIM_API_TOKEN=..." python3 server.py` 启动子进程，令牌值进入 argv，可被本机任意用户从 `/proc/<pid>/cmdline` 读到，而服务端根本不读这个变量（只有 `cgi_proxy.py` 读入站环境/请求头）。
+- 决策：① `cmd/main`、`install_callback`、`config_callback`、`upgrade_callback` 统一加 `report_user_error`（仅当 `TRIM_TEMP_LOGFILE` 非空时写入，写失败不改变退出码），所有非零退出/`return 1` 分支在原有 stderr/`info.log` 之外追加一句简短中文原因与处理建议；文案不含令牌、密码或完整配置。② `src/manifest` 加 `os_min_version=1.2.1202`（R650 在 `.141` 实测安装、升级、配置回调与 CGI 探测的版本，降低需先在旧版本重复同样的验证）和 `changelog`（当前 0.2.188 的用户可见摘要，随 `VERSION` 一起更新）。③ `cmd/main` 的子进程命令改为 `cmd=("${PYTHON_BIN}" ...)`，从继承环境获取 `TRIM_API_TOKEN`；保留仅打印「token 可用/不可用」不打印值的启动日志。
+- 测试：新增 `src/tests/test_lifecycle_user_visible_errors.py`（4 个真实运行脚本的失败分支：main 缺运行时、install/config 端口非数字、upgrade 旧配置迁移失败；断言退出码非零、`TRIM_TEMP_LOGFILE` 写入且不含 `TRIM_API_TOKEN` 值、未设置变量时不崩溃，以及每脚本 helper/分支完整性）；新增 `src/tests/test_manifest_compat_fields.py`（`os_min_version` 格式与实测值、`changelog` 非空/单行/长度与 LF 无 BOM）；`test_app_lifecycle_scripts.py` 的启动测试改为断言 `cmd=(` 命令行不含 `TRIM_API_TOKEN` 并单列 `test_main_does_not_expose_api_token_in_child_argv`。三处变异（删掉 `report_user_error` 写入、manifest 去掉 `os_min_version`、恢复 `env TRIM_API_TOKEN=...`）实测均变红后还原。
+- 影响：只影响生命周期脚本的失败文案与启动命令行、manifest 元数据与测试；不改服务端逻辑。旧文档镜像（`references/fnos-developer-docs`，2026-09-25 快照，未入库）本次未重抓，其 `index-cgi` 页面已过时（2026-12-14 快照已移除该页并改为统一网关）；内部文档 `references/FNOS_API_EVALUATION.md` §3 与 `ARCHITECTURE.md` §5 已按实际声明（`data-share` + `trim.file.userAccess`，无 `fnos_api.py`/开放 API 套接字调用）勘误。
+
 ### D-063：fnOS 1.2.1202 真机探针——旧 `index.cgi` 入口仍可用、网关未绑定本应用、应用中心仍接受未签名手动安装
 
 - 状态：已完成（R650，2026-12-15，`192.168.5.141`，fnOS 1.2.1202 / 内核 6.18.18.c1274-trim / TRIM v1.2.1）

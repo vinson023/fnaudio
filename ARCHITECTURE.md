@@ -191,7 +191,7 @@ localStorage 兼容数据
 | MPD 动态库 | `app/target/lib/` | 私有 MPD 运行时 |
 | FFmpeg / ffprobe | fnOS 系统路径 | 探测、转码和部分直接播放 |
 | ALSA / aplay / libasound | fnOS/Linux | NAS 声卡和 USB DAC |
-| fnOS Trim API | Unix socket | 共享目录授权与文件能力 |
+| fnOS 持久授权 | 应用清单 + 配置目录 | 曲库目录由安装/配置向导写入 `@appconf/fnaudio/config.json`；`config/resource` 目前仅声明 `data-share` 与 `trim.file.userAccess`，服务端未调用开放 API 套接字 |
 | Android Media3 1.10.1 | Google Maven | ExoPlayer、MediaSessionService 和 MediaController |
 | OkHttp 4.12.0 | Maven Central | fnOS WebSocket 登录和原生媒体 HTTP 数据源 |
 | Android Keystore | Android 系统 | 加密保存连接地址、账号、密码和 token；`allowBackup=false` |
