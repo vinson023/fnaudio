@@ -135,12 +135,23 @@ async function healthThroughProxy(page) {
   await page.screenshot({ path: `${TRACE_DIR}/1-uploaded.png` });
   console.log("after upload:", JSON.stringify(await visibleText(page)));
 
-  const agree = page.locator("button:has-text('同意')").first();
-  if (await agree.count()) {
-    await agree.click();
-    console.log("clicked 同意");
+  // fnOS 1.2.1202（2026-12-15 真机探针）把「未经验证应用安全提示」的确认按钮从
+  // 「同意」改成「继续安装」：只认「同意」会一声不吭跳过安全提示，然后卡在
+  // 登记版本不变。两种文案都认，先找最上层弹窗里的按钮。
+  let agreeLabel = "";
+  for (const label of ["继续安装", "同意"]) {
+    const scoped = page.locator(`.semi-modal button:has-text('${label}')`).last();
+    const target = (await scoped.count()) ? scoped : page.locator(`button:has-text('${label}')`).first();
+    if (await target.count()) {
+      await target.click();
+      agreeLabel = label;
+      break;
+    }
+  }
+  if (agreeLabel) {
+    console.log(`clicked ${agreeLabel}`);
   } else {
-    console.log("no 同意 dialog (already trusted)");
+    console.log("no 同意/继续安装 dialog (already trusted)");
   }
 
   // 全新安装会走安装向导（「运行设置 · 服务端口」→ 下一步 → 安装），升级才跳过。

@@ -5,6 +5,16 @@
 
 ## 决策列表
 
+### D-063：fnOS 1.2.1202 真机探针——旧 `index.cgi` 入口仍可用、网关未绑定本应用、应用中心仍接受未签名手动安装
+
+- 状态：已完成（R650，2026-12-15，`192.168.5.141`，fnOS 1.2.1202 / 内核 6.18.18.c1274-trim / TRIM v1.2.1）
+- 背景：2026-12-14 开发文档快照移除了 `index.cgi` 页面、把入口统一为网关并要求开发者证书签名。为判断第 4 项（网关迁移）的紧急度和第 1 项（签名）的现状，在 `.141` 真机实测三条链路（探针脚本与截图在 `artifacts/fnos-probe-20261215/`，未入库）。
+- 结果：
+  1. **旧入口仍可用**：登录后 `/cgi/ThirdParty/fnaudio/index.cgi/` 返回 200（HTML 56,762 B，`<base href="/cgi/ThirdParty/fnaudio/index.cgi/">`），`/api/health` 返回 200 `{"ok":true,...}`，`/config` 仍把 `fnaudio.Application` 注册为 iframe、url 仍是该 CGI 路径；nginx 的 `trim_http_cgi.conf` 同时把 `/cgi` 与 `/app/` 转发给 `trim_http_cgi.socket`。升级到 0.2.188 并重启后复测结果相同（页面照常渲染曲库）。
+  2. **网关未绑定本应用**：`/app/fnaudio/` 与 `/app/fnaudio/api/health` 都是 404（3 ms，nginx 纯文本 Not Found）；同机 `rustdesk-server` 正以 `--socket .../app.sock --prefix /app/rustdesk-server` 走网关，说明 1.2.1202 的网关能力存在、只是 fnAudio 未声明 `gatewayPrefix`/`gatewaySocket`。
+  3. **应用中心升级与配置回调正常**：经界面把 0.2.186 升到 0.2.188 成功；「未经验证应用安全提示」的确认按钮在 1.2.1202 是「继续安装」（旧的「同意」已不存在），日志写明 `manual package installation authorized … signatureStatus=unsigned`，即本地手动安装仍接受未签名包；`应用设置 → 运行设置 → 编辑 → 保存并重启` 触发配置回调：`config.json` 重写且曲库 `/vol1/1000/music`、`/vol02/1000-1-9ed159d1/music` 与端口 53199 均保留，`service_port.json` 重写，服务约 14 秒内 stop→start，登记状态 running。
+- 决策/影响：① 在 1.2.1202 上旧 CGI 不是即时故障，第 4 项按原计划推进即可，不必当“马上要炸”处理；后续升级 fnOS 需重跑同一探针。② 签名仍是开发者中心提交的硬门槛，本次探针不改变第 1 项优先级。③ `tools/install_via_app_center.js` 改为同时识别「继续安装」「同意」——只认「同意」时会跳过安全提示、空轮询 5 分钟后误报 `INSTALL_FAILED`（第一次实测正是如此，证据见 `install-trace-run1-stuck-on-new-label/`）。
+
 ### D-062：包声明 `platform=x86` 与负载的 x86_64 二进制保持一致，打包时按 ELF 架构拦截
 
 - 状态：已实现（R649）

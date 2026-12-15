@@ -13,6 +13,8 @@
 | 3 | `platform=all` 与包内 55 个 x86_64 二进制不符 | P0 | 安装/兼容冲突 | 小（短期）/ 中（长期） |
 
 > 状态更新（2026-12-15 · R649）：**第 3 项短期改动已实施**——`src/manifest` 改为 `platform=x86`，`tools/build_release.ps1` 在进入 `fnpack build` 前校验 staging 内 ELF 架构，`src/tests/test_build_release_script.py` 新增两条守卫测试。第 1、2、4 项仍为待实施；第 3 项的中期 ARM 支持（aarch64 版 mpd 或按架构拆包）未开始。
+>
+> 真机探针（2026-12-15 · R650）：`.141`（fnOS 1.2.1202）实测旧 `index.cgi` 仍可用（`/cgi/ThirdParty/fnaudio/index.cgi/` 200 且 UI 正常渲染，升级到 0.2.188 并重启后复测一致），`/app/fnaudio/` 404（网关能力在、本应用未登记），应用中心 0.2.186→0.2.188 升级与「保存并重启」配置回调均正常，未签名包仍可手动安装（安全提示按钮从「同意」改为「继续安装」）。详见 `DECISIONS.md` D-063；第 4 项紧急度下降，第 1 项（开发者中心提交需证书签名）不变。
 | 4 | `index.cgi` 已从文档移除，需迁移统一网关 | P0 | 兼容性风险 | 大（全链路 + 真机） |
 
 ---
@@ -96,6 +98,7 @@
   - 当前页面入口、API 路由、Android 原生桥、安装验收脚本都绑定 CGI 路径；文档未承诺旧入口在目标系统上仍长期可用。
 - **建议修改内容**
   1. **先确认兼容窗口**：在目标 fnOS 版本（`.141` 测试机）上实测旧 `index.cgi` 入口是否仍可打开、App Center 安装/升级/配置回调是否正常，结论记入 `DECISIONS.md`。
+     - **已测（2026-12-15，fnOS 1.2.1202，见 D-063）**：旧入口仍可打开、升级与配置回调正常；`/app/fnaudio/` 尚未登记（404）。本次探针只覆盖 1.2.1202，后续 fnOS 升级需重跑。
   2. **网关层设计**（设计记录先行）：监听 `${TRIM_APPDEST}/app.sock`，处理 `/app/fnaudio` 前缀与宿主注入的 `X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username`；明确 WebSocket/流式音频与 Range 请求的转发方式；保留现有 token/scope 校验与 `X-Fnaudio-Internal` 信任边界（外部不可伪造）；或评估让服务直接监听 UDS、去掉 CGI 代理层。
   3. **入口配置**：`src/app/ui/config` 改为 `gatewayPrefix: /app/fnaudio` + `gatewaySocket` + `protocol: ""`，移除 `service_port` 声明；相应调整 `service_port.json` 与启动/停止探测逻辑。
   4. **客户端**：Android `ConnectionProfile`、`MainActivity` 登录落地 URL、`FnConnectActivity` 的中继/直连 URL 白名单同步改造；`tools/install_via_app_center.js`、`deploy_fpk.py` 与验收文档更新。
