@@ -288,7 +288,16 @@ def service_port():
     config_root = header("TRIM_PKGETC", "").strip()
     if config_root:
         candidates.append(os.path.join(config_root, "config.json"))
+    # Runtime port projection used once the service runs as the package user:
+    # the packaged ui/ directory is read-only, so lifecycle scripts and the
+    # server write TRIM_PKGVAR/public/service_port.json instead.  The legacy
+    # ui copy stays as a fallback for older packages.
+    runtime_root = header("TRIM_PKGVAR", "").strip()
+    if runtime_root:
+        candidates.append(os.path.join(runtime_root, "public", "service_port.json"))
     candidates.extend((
+        "/var/apps/fnaudio/var/public/service_port.json",
+        "/usr/local/apps/@appdata/fnaudio/public/service_port.json",
         os.path.join(script_dir, "service_port.json"),
         "/var/packages/fnaudio/etc/config.json",
         "/var/apps/fnaudio/etc/config.json",

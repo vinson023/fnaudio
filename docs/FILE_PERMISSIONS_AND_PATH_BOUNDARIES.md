@@ -6,12 +6,12 @@
 | --- | --- | --- |
 | 私有目录 | `0700` | 配置目录、运行目录、SQLite/元数据/转码缓存目录、MPD 数据目录 |
 | 私有文件 | `0600` | `config.json`、SQLite/WAL/SHM、JSONL/MPD 日志、PID、MPD 配置、缓存文件 |
-| 公开 UI 目录 | `0755` | FPK Web 静态资源目录 |
-| 公开 UI 文件 | `0644` | `service_port.json`、wizard JSON、manifest 更新 |
+| 公开 UI 目录 | `0755` | FPK Web 静态资源目录（对包用户只读） |
+| 公开运行文件 | `0644` | `${TRIM_PKGVAR}/public/service_port.json`（`TRIM_PKGVAR` 0711、`public/` 0755）；wizard JSON、manifest 更新 |
 
 Python 私有写入使用同目录临时文件、`fsync` 和原子替换。媒体 Tag 写回在替换前复制原始文件的 mode，并在 root 环境恢复 uid/gid，避免把用户媒体悄悄改成 root 私有文件。
 
-生命周期脚本在创建文件前设置 `umask 077`，随后显式放开需要被 Web 服务器读取的 UI 文件。SQLite 在创建、启用 WAL 和关闭连接后加固主文件、WAL 与 SHM。
+生命周期脚本在创建文件前设置 `umask 077`，随后只放开运行端口文件（`public/` 0755、文件 0644）；包内 `ui/` 对包用户只读，不再往 UI 树写运行态文件。SQLite 在创建、启用 WAL 和关闭连接后加固主文件、WAL 与 SHM。
 
 ## 路径边界
 
@@ -24,8 +24,14 @@ Python 私有写入使用同目录临时文件、`fsync` 和原子替换。媒�
 
 ## 进程身份
 
-FPK 目前仍声明 root。fnAudio 需要访问 fnOS 授权共享目录、ALSA/DAC、SSDP 端口和可选 Tag 写回；在没有稳定服务账号、ACL 与音频组契约前直接降权会造成不可预测回归。后续若 fnOS 提供正式契约，应把扫描/网络和设备/Tag 写操作拆分权限，再进行真机迁移验证。
+FPK 以 `run-as: package` 运行（`src/config/privilege`：`username`/`groupname` 固定为 `fnaudio`，`join-groups: ["audio"]`），生命周期脚本、`server.py` 与 MPD 子进程全部以包用户身份运行，不再长期以 root 驻留。
+
+- **ALSA / USB DAC**：`/dev/snd/*` 为 `root:audio 0660`，包用户通过 `join-groups` 加入 `audio` 组访问；从旧 root 版本启动的兼容路径由 `cmd/main` 的 `ensure_app_user_audio_group` 在启动前执行 `usermod -aG audio`，`setpriv --init-groups` 让新进程获得该附加组。
+- **运行目录归属**：安装/升级/配置回调以包用户运行时直接读写 `@appconf/fnaudio`、`@appdata/fnaudio`、`@apptemp/fnaudio`、`@apphome/fnaudio`；若脚本以 root 运行（旧 root 安装或旧回调），`handoff_runtime_ownership` 在退出/启动前把这四个目录 `chown -R` 给包用户。
+- **端口投影**：包内 `ui/` 对包用户只读，`service_port.json` 改写 `${TRIM_PKGVAR}/public/service_port.json`（`@appdata/fnaudio` 0711、`public/` 0755、文件 0644，同目录临时文件 + `mv` 原子替换）；`config.py` 的 `proxy_port_path()` 与 `cgi_proxy.py` 的 `service_port()` 优先读该路径，旧 `ui/service_port.json` 仅作回退。
+- **服务降权兜底**：`cmd/main start` 在 root 下用 `setpriv --reuid/--regid/--init-groups` 直接 exec `server.py`（无 wrapper，PID 不变，PID 文件/`status`/`stop` 的 `cmdline` 匹配不变），并先把 `HOME` 设为 `TRIM_PKGHOME`；缺用户、缺 `setpriv` 或组无法解析时写用户可见错误并失败。包用户模式下这些分支为空操作；`TRIM_API_TOKEN` 仍只经继承环境传递，不进 argv。
+- **仍需真机回归的边界**：从 `run-as: root` 旧版本升级时，旧安装让 `@appconf/@appdata` 变为 `root:root 0700` 且 fnaudio ACL mask 为空，升级回调能否由 fnOS 重新授予包用户权限需在 `.141` 实测；AirPlay（shairport-sync/nqptp，可选）、负的 `mpd_nice`/`ffmpeg_nice`（需要 `CAP_SYS_NICE`，默认 0 不受影响）与卸载 purge 删除 root 属主父槽位也需真机确认。共享曲库读写依赖 fnOS 共享授权与既有 ACL；SSDP 1900 与 >1024 端口绑定在非 root 下不需要特权。
 
 ## 验证
 
-`test_file_permissions.py`、`test_app_lifecycle_scripts.py`、`test_api_auth.py`、`test_library_cache.py`、`test_library_sqlite.py` 与 HTTP 集成测试共同覆盖权限、scope、原子写、卸载白名单、非法路径和符号链接逃逸。App Center 实际 uid/gid 与 mode 仍需 fnOS 部署验收。
+`test_file_permissions.py`、`test_app_lifecycle_scripts.py`、`test_config.py`、`test_cgi_proxy_auth.py`、`test_install_library_setup.py`、`test_api_auth.py`、`test_library_cache.py`、`test_library_sqlite.py` 与 HTTP 集成测试共同覆盖权限、scope、原子写、运行端口投影、包用户特权声明、卸载白名单、非法路径和符号链接逃逸。App Center 实际 uid/gid 与 mode 仍需 fnOS 部署验收。

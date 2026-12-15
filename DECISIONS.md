@@ -5,6 +5,14 @@
 
 ## 决策列表
 
+### D-068：第 2 项降权——`run-as: package`（包用户 `fnaudio` + `audio` 组）与运行时端口迁出只读 UI 树
+
+- 状态：已实施代码与单测（R656，2026-12-15；真机回归待做；未升版本、未出包、未部署）
+- 背景：fnOS 2026-12-14 文档 FAQ 明确“配置 `run-as=root`，或 Web 服务、后台监听进程长期以 root 运行的应用不能上架”，`config/privilege` 的 `run-as=root` 是上架阻塞项。`.141` 探针确认包用户 `fnaudio`（uid 996 / gid 990，附加组含 AppUsers、TrimApiUsers）、`/dev/snd/*` 为 `root:audio 0660`、`@appcenter/fnaudio` 与其 `target/` 对 fnaudio 可写但 `ui/` 只读、`setpriv` 位于 `/usr/bin/setpriv` 且直接 exec 不留 wrapper。
+- 决策：① `src/config/privilege` 改为 `run-as: package`，`username`/`groupname` 固定 `fnaudio`，`join-groups: ["audio"]`（只授 ALSA 所需 `/dev/snd/*` 访问，未加 `video`/`render`）。② `install_callback`/`upgrade_callback`/`config_callback`/`main` 新增 `handoff_runtime_ownership`（仅 root 且 `TRIM_USERNAME` 非 root 时把 `TRIM_PKGETC/PKGVAR/PKGTMP/PKGHOME` `chown -R` 给包用户）与 `write_runtime_service_port`（写到 `${TRIM_PKGVAR}/public/service_port.json`：`TRIM_PKGVAR` 0711、`public/` 0755、文件 0644、临时文件 + `mv` 原子替换，失败返回 1 并写中文错误）；install/upgrade/config 不再写 `ui/service_port.json`，末尾交接属主。③ `cmd/main start` 在 root 下启动前交接属主并 `ensure_app_user_audio_group`（不在 `audio` 组时 `usermod -aG audio`），用 `setpriv --reuid/--regid/--init-groups` 直接 exec `server.py`（PID 不变，PID 文件/`status`/`stop` 的 `cmdline` 匹配不变，`HOME` 设为 `TRIM_PKGHOME`）；缺用户、缺 `setpriv` 或组无法解析时 `report_user_error` 后失败；包用户模式下这些分支为空操作。④ `config.py` 新增 `proxy_port_path(web_root)`（`TRIM_PKGVAR` 非空走 `public/service_port.json`，否则回退 `web_root/service_port.json`），`save_proxy_port()` 使用它；`cgi_proxy.service_port()` 在 `TRIM_PKGETC/config.json` 之后读 `TRIM_PKGVAR/public/service_port.json`，并补 `/var/apps/fnaudio/var/public/...` 与 `/usr/local/apps/@appdata/fnaudio/public/...` 硬编码候选，旧 `ui/service_port.json` 仅作回退。⑤ `build_release.ps1` 新增 `Assert-PackagedPrivilege`（要求成品 package + `username/groupname=fnaudio` + `join-groups` 恰为 `["audio"]`，root/错用户/缺组/多组均硬失败）；`build_beta_fpk.ps1` 同步改写并校验 package + audio 组。
+- 测试：`test_app_lifecycle_scripts.py` 更新启动命令行与端口投影断言并新增特权声明/交接脚本守卫；`test_install_library_setup.py` 真实执行 install 回调断言写到 fixture 的 `var/public/service_port.json` 且 UI 树无文件；`test_config.py` 新增 `proxy_port_path`/`save_proxy_port` 的 `TRIM_PKGVAR` 用例；`test_cgi_proxy_auth.py` 新增 runtime 投影与 config 优先用例；`test_build_release_script.py` 新增 `Assert-PackagedPrivilege` 六夹具行为测试（VALID/ROOT/WRONG_USER/WRONG_GROUP/MISSING_GROUP/EXTRA_GROUP），并做变异验证：删除组白名单检查后 EXTRA_GROUP 变红，还原后复绿。
+- 影响/待验证：真机回归清单见 `docs/FNOS_SDK_2026-12-14_ACTION_LIST.md` 第 2 项（安装、从 0.2.189 root 模式升级、配置保存/重启、启停、`ps` 确认 `server.py`/`mpd` 为 fnaudio、曲库扫描、MPD 播放/USB DAC、DLNA 发现/推送、Tag 写回、卸载 purge）。重点风险：从 root 模式旧版升级时 `/usr/local/apps/@appconf/fnaudio` 与 `@appdata/fnaudio` 是 `root:root 0700` 且 `user:fnaudio` ACL 被 mask 为 `---`，若 fnOS 升级不重置 ACL/属主，包用户身份执行的 upgrade 回调将无权写配置/端口文件，需要先在平台侧或旧版处理目录权限；AirPlay 可选外部进程（shairport-sync/nqptp）、负 nice 值（需 `CAP_SYS_NICE`，默认 0）与卸载 purge 删除 root 属主父槽位不在本轮单测证明范围内。
+
 ### D-067：第 1 项 FPK 签名门禁——默认发布签名、显式调试未签名、成品 META-INF 逐项验签
 
 - 状态：已实施（R655，2026-12-15；未升版本、未重出 0.2.189）

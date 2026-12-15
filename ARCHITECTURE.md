@@ -221,7 +221,7 @@ localStorage 兼容数据
 - MPD Mixer 默认 `none` 以保持 bit-perfect；`hardware` 只接受真实 Playback Volume 控件，不可用时回退 `none`；`software` 明确标记非 bit-perfect。
 - 每个输出目标由独立后端状态适配器确认播放、停止和自然结束，浏览器与 Android 不替远程后端自行切歌。
 - Linux 扫描、CUE、媒体读取、共享目录删除均以真实路径做包含关系判断，阻止符号链接逃逸。
-- 主进程暂不降权；待 fnOS 提供共享目录 ACL、ALSA 组、SSDP 与 Tag 写回的稳定契约后再拆分权限。
+- 主进程以 fnOS 包用户运行（`run-as: package`，`fnaudio:fnaudio` 并加入 `audio` 组）：生命周期脚本、`server.py` 与 MPD 子进程不再以 root 驻留；运行端口写入 `@appdata/fnaudio/public/service_port.json`（0711/0755/0644），旧 root 安装升级时由生命周期脚本的 `handoff_runtime_ownership` 与 `cmd/main` 的 `setpriv` 降权兜底。
 
 ## 8. 当前扩展点
 

@@ -353,6 +353,42 @@ function Assert-PackagedUnsigned([string]$InspectionRoot) {
     }
 }
 
+function Assert-PackagedPrivilege([string]$PrivilegePath) {
+    # fnOS 2026-12-14 privilege page and FAQ: root-mode packages and Web
+    # services running as root are not publishable.  The packaged privilege
+    # config must run the whole app as its dedicated package user and join only
+    # the audio group (ALSA /dev/snd/* is root:audio 0660).
+    $privilege = Get-Content -LiteralPath $PrivilegePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $propertyNames = @($privilege.PSObject.Properties | ForEach-Object { $_.Name })
+    $runAs = $null
+    if ($propertyNames -contains "defaults") {
+        $defaultProperties = @($privilege.defaults.PSObject.Properties | ForEach-Object { $_.Name })
+        if ($defaultProperties -contains "run-as") {
+            $runAs = $privilege.defaults.'run-as'
+        }
+    }
+    if ($runAs -cne "package") {
+        throw "Packaged config/privilege must declare defaults.run-as=package (root mode is not publishable)."
+    }
+    foreach ($key in @("username", "groupname")) {
+        if ($propertyNames -notcontains $key -or $privilege.$key -cne "fnaudio") {
+            throw "Packaged config/privilege must pin $key to fnaudio."
+        }
+    }
+    $joinGroups = @()
+    if ($propertyNames -contains "join-groups") {
+        $joinGroups = @($privilege.'join-groups')
+    }
+    if ($joinGroups -notcontains "audio") {
+        throw "Packaged config/privilege must join the audio group for ALSA playback."
+    }
+    foreach ($group in $joinGroups) {
+        if (@("audio") -notcontains $group) {
+            throw "Packaged config/privilege joins unexpected group '$group'."
+        }
+    }
+}
+
 function Get-SourceManifestLines([string]$Root) {
     $baseLength = $Root.TrimEnd([char]'\', [char]'/' ).Length + 1
     return @(
@@ -699,10 +735,8 @@ try {
         $packagedCertSha256 = Assert-PackagedSignature $inspectionRoot $expectedSigningCertSha256
     }
     $privilegePath = Join-Path $inspectionRoot "config\privilege"
-    $privilege = Read-JsonFile $privilegePath "Packaged privilege config"
-    if ($privilege.defaults.'run-as' -ne "root") {
-        throw "Packaged config/privilege must declare defaults.run-as=root."
-    }
+    Read-JsonFile $privilegePath "Packaged privilege config" | Out-Null
+    Assert-PackagedPrivilege $privilegePath
     $resourcePath = Join-Path $inspectionRoot "config\resource"
     $resource = Read-JsonFile $resourcePath "Packaged resource config"
     $shareNames = @($resource.'data-share'.shares | ForEach-Object { $_.name })

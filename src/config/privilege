@@ -1,5 +1,8 @@
 {
   "defaults": {
-    "run-as": "root"
-  }
+    "run-as": "package"
+  },
+  "username": "fnaudio",
+  "groupname": "fnaudio",
+  "join-groups": ["audio"]
 }

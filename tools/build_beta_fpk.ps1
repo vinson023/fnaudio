@@ -426,7 +426,9 @@ function Assert-Identity {
         return
     }
     $privilegeCheck = Read-JsonFile -Path (Join-Path $Root 'config\privilege') -Label "[$Label] config/privilege"
-    if ($privilegeCheck.defaults.'run-as' -ne 'root') { $violations.Add("[$Label] config/privilege must keep run-as=root") | Out-Null }
+    if ($privilegeCheck.defaults.'run-as' -ne 'package') { $violations.Add("[$Label] config/privilege must keep run-as=package") | Out-Null }
+    $joinGroups = @($privilegeCheck.'join-groups')
+    if ($joinGroups -notcontains 'audio') { $violations.Add("[$Label] config/privilege must join the audio group") | Out-Null }
     if ($privilegeCheck.username -ne $AppUser) { $violations.Add("[$Label] config/privilege username is '$($privilegeCheck.username)', expected '$AppUser'") | Out-Null }
     if ($privilegeCheck.groupname -ne $AppUser) { $violations.Add("[$Label] config/privilege groupname is '$($privilegeCheck.groupname)', expected '$AppUser'") | Out-Null }
     $resourceCheck = Read-JsonFile -Path (Join-Path $Root 'config\resource') -Label "[$Label] config/resource"
@@ -593,15 +595,15 @@ $validationNotes.Add("staged $(@($stagedFiles).Count) source files (tests, __pyc
     $validationNotes.Add('manifest identity keys set (appname/version/display_name/desc/developer/publisher/maintainer/distributor)')
     $validationNotes.Add(('manifest install_type is ''{0}''' -f $InstallType))
 
-    # config/privilege carries no username today, so fnOS would derive the
-    # service account from the appname. The requested account is written
-    # explicitly instead, while run-as stays root exactly as reviewed.
+    # fnOS would derive the service account from the beta appname; the requested
+    # account is written explicitly instead, while the package user mode and the
+    # audio group membership match the production package.
     $privilegePath = Join-Path $stageRoot 'config\privilege'
     $privilegeOriginal = Read-TextFile -Path $privilegePath
-    Assert-Condition ($privilegeOriginal.Text -match '"run-as"\s*:\s*"root"') 'staged config/privilege no longer declares run-as=root.'
-    $privilegeText = '{' + "`n" + '  "defaults": {' + "`n" + '    "run-as": "root"' + "`n" + '  },' + "`n" + "  `"username`": `"$AppUser`"," + "`n" + "  `"groupname`": `"$AppUser`"" + "`n" + '}' + "`n"
+    Assert-Condition ($privilegeOriginal.Text -match '"run-as"\s*:\s*"package"') 'staged config/privilege no longer declares run-as=package.'
+    $privilegeText = '{' + "`n" + '  "defaults": {' + "`n" + '    "run-as": "package"' + "`n" + '  },' + "`n" + "  `"username`": `"$AppUser`"," + "`n" + "  `"groupname`": `"$AppUser`"," + "`n" + '  "join-groups": [' + "`n" + '    "audio"' + "`n" + '  ]' + "`n" + '}' + "`n"
     Write-TextFile -Path $privilegePath -Text $privilegeText -HasBom $false
-    $validationNotes.Add("config/privilege now pins username/groupname to '$AppUser'")
+    $validationNotes.Add("config/privilege now pins username/groupname to '$AppUser' with run-as=package and audio group")
 
     if ($NoBadge) {
         $validationNotes.Add('icon badge skipped by request')

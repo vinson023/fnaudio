@@ -285,8 +285,22 @@ def save_config(path: str, config: Dict[str, Any]) -> bool:
         return False
 
 
+def proxy_port_path(web_root: str) -> str:
+    """Where the CGI proxy reads the backend port.
+
+    The packaged UI tree is read-only for the package user, so production
+    builds keep the port in TRIM_PKGVAR/public (traversable parent 0711,
+    public/ 0755, file 0644).  Without TRIM_PKGVAR (unit tests, dev runs) the
+    legacy web_root/service_port.json location is kept.
+    """
+    runtime_root = os.environ.get("TRIM_PKGVAR", "").strip()
+    if runtime_root:
+        return os.path.join(runtime_root, "public", "service_port.json")
+    return os.path.join(web_root, "service_port.json")
+
+
 def save_proxy_port(web_root: str, server_port: int) -> bool:
-    target = os.path.join(web_root, "service_port.json")
+    target = proxy_port_path(web_root)
     try:
         atomic_write_json(
             target,
@@ -368,4 +382,4 @@ def _normalized_mixer_type(value) -> str:
     return mixer_type if mixer_type in ("none", "software", "hardware") else "none"
 
 
-__all__ = ["load_config", "save_config", "save_proxy_port", "normalize_renderer_name", "renderer_name_is_valid", "DEFAULT_DLNA_RENDERER_ENABLED"]
+__all__ = ["load_config", "save_config", "proxy_port_path", "save_proxy_port", "normalize_renderer_name", "renderer_name_is_valid", "DEFAULT_DLNA_RENDERER_ENABLED"]

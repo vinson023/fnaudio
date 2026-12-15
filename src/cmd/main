@@ -16,6 +16,60 @@ report_user_error() {
     printf '%s\n' "$1" > "${TRIM_TEMP_LOGFILE}" 2>/dev/null || true
   fi
 }
+
+# Hand the writable application slots to the dedicated package user when this
+# script runs as root (root-mode installs and upgrades coming from an older
+# release).  server.py and its MPD child run as that user, so they must own
+# @appconf/@appdata/@apptemp/@apphome.
+handoff_runtime_ownership() {
+  [ "$(id -u)" = "0" ] || return 0
+  [ -n "${TRIM_USERNAME:-}" ] || return 0
+  [ "${TRIM_USERNAME}" != "root" ] || return 0
+  id -u "${TRIM_USERNAME}" >/dev/null 2>&1 || return 0
+  target_group="${TRIM_GROUPNAME:-}"
+  if [ -z "${target_group}" ] || ! id -g "${target_group}" >/dev/null 2>&1; then
+    target_group="$(id -g "${TRIM_USERNAME}" 2>/dev/null || true)"
+  fi
+  [ -n "${target_group}" ] || return 0
+  for app_dir in "${TRIM_PKGETC:-}" "${TRIM_PKGVAR:-}" "${TRIM_PKGTMP:-}" "${TRIM_PKGHOME:-}"; do
+    [ -n "${app_dir}" ] && [ -d "${app_dir}" ] || continue
+    chown -R "${TRIM_USERNAME}:${target_group}" "${app_dir}" 2>/dev/null || true
+  done
+  return 0
+}
+
+# The backend port used to be projected into the packaged UI tree, which is
+# read-only once the service runs as the package user.  Keep the runtime port
+# in TRIM_PKGVAR/public: the parent is 0711 (traverse only), public/ is 0755
+# and the file is 0644 so the CGI process can read the single port number
+# while every other app file stays private.  cgi_proxy.py reads this path
+# before the legacy UI copy.
+write_runtime_service_port() {
+  port_value="$1"
+  runtime_dir="${TRIM_PKGVAR}/public"
+  if ! mkdir -p -- "${runtime_dir}"; then
+    echo "无法创建端口运行时目录。" >&2
+    return 1
+  fi
+  chmod 711 "${TRIM_PKGVAR}" 2>/dev/null || true
+  if ! chmod 755 "${runtime_dir}"; then
+    echo "无法设置端口运行时目录权限。" >&2
+    return 1
+  fi
+  service_port_tmp="${runtime_dir}/service_port.json.tmp.$$"
+  if ! printf '{"server_port":%s}\n' "${port_value}" > "${service_port_tmp}" \
+      || ! chmod 644 "${service_port_tmp}" \
+      || ! mv -f -- "${service_port_tmp}" "${runtime_dir}/service_port.json"; then
+    rm -f -- "${service_port_tmp}"
+    echo "无法写入 service_port.json。" >&2
+    return 1
+  fi
+  if ! chmod 644 "${runtime_dir}/service_port.json"; then
+    echo "无法设置 service_port.json 权限。" >&2
+    return 1
+  fi
+  return 0
+}
 PYTHON_BIN="/var/apps/python312/target/bin/python3"
 if [ -f "${TRIM_APPDEST}/target/server/server.py" ]; then
   APP_ROOT="${TRIM_APPDEST}/target/server"
@@ -138,7 +192,7 @@ UI_ROOT="${TRIM_APPDEST}/target/ui"
 if [ ! -d "${UI_ROOT}" ] && [ -d "${TRIM_APPDEST}/ui" ]; then
   UI_ROOT="${TRIM_APPDEST}/ui"
 fi
-if ! mkdir -p "${UI_ROOT}"; then
+if [ ! -d "${UI_ROOT}" ] && ! mkdir -p "${UI_ROOT}"; then
   echo "Unable to create UI runtime directory: ${UI_ROOT}" >&2
   report_user_error "启动失败：无法创建应用运行目录，请检查应用目录权限后重试。"
   exit 1
@@ -149,6 +203,23 @@ fi
 log_msg() {
   mkdir -p "${TRIM_PKGVAR}"
   echo "$(date '+%Y-%m-%d %H:%M:%S') - $1" >> "${LOG_FILE}"
+}
+
+ensure_app_user_audio_group() {
+  # /dev/snd/* is root:audio 0660, so the downgraded server/MPD need the audio
+  # group.  In root mode this adds the package user once; in package mode
+  # fnOS applies config/privilege join-groups itself and this is a no-op.
+  [ "$(id -u)" = "0" ] || return 0
+  [ -n "${TRIM_USERNAME:-}" ] && [ "${TRIM_USERNAME}" != "root" ] || return 0
+  id -u "${TRIM_USERNAME}" >/dev/null 2>&1 || return 0
+  getent group audio >/dev/null 2>&1 || return 0
+  case " $(id -nG "${TRIM_USERNAME}" 2>/dev/null) " in
+    *" audio "*) return 0 ;;
+  esac
+  if command -v usermod >/dev/null 2>&1 && usermod -aG audio "${TRIM_USERNAME}" >/dev/null 2>&1; then
+    log_msg "Added ${TRIM_USERNAME} to audio group for ALSA device access"
+  fi
+  return 0
 }
 
 valid_pid() {
@@ -270,13 +341,10 @@ PY
     return 1
   fi
   if ! chmod 600 "${TRIM_PKGETC}/config.json"; then return 1; fi
-  service_port_tmp="${UI_ROOT}/service_port.json.tmp.$$"
-  if ! printf '{"server_port":%s}\n' "${SERVER_PORT}" > "${service_port_tmp}" \
-      || ! mv -f -- "${service_port_tmp}" "${UI_ROOT}/service_port.json"; then
-    rm -f -- "${service_port_tmp}"
+  if ! write_runtime_service_port "${SERVER_PORT}"; then
     return 1
   fi
-  chmod 644 "${UI_ROOT}/service_port.json"
+  return 0
 }
 
 port_ready() {
@@ -348,10 +416,41 @@ start_process() (
     report_user_error "启动失败：无法写入配置文件或端口文件，请检查 ${TRIM_PKGETC} 的权限后重试。"
     return 1
   fi
+  handoff_runtime_ownership
+  ensure_app_user_audio_group
+  # Keep the long-lived HTTP server and the MPD child it spawns off root.
+  # setpriv execs the target directly (no wrapper), so "$!" remains the server
+  # PID that the PID file, status and stop paths already track.  When the app
+  # itself runs as the package user this block is a no-op.
+  privilege_prefix=()
+  if [ "$(id -u)" = "0" ] && [ -n "${TRIM_USERNAME:-}" ] && [ "${TRIM_USERNAME}" != "root" ]; then
+    if ! id -u "${TRIM_USERNAME}" >/dev/null 2>&1; then
+      log_msg "Application user not found: ${TRIM_USERNAME}"
+      report_user_error "启动失败：应用用户 ${TRIM_USERNAME} 不存在，请重新安装 fnAudio 后重试。"
+      return 1
+    fi
+    if ! command -v setpriv >/dev/null 2>&1; then
+      log_msg "setpriv is required to drop privileges to ${TRIM_USERNAME}"
+      report_user_error "启动失败：系统缺少 setpriv，无法将服务降权到应用用户运行。"
+      return 1
+    fi
+    target_group="${TRIM_GROUPNAME:-}"
+    if [ -z "${target_group}" ] || ! id -g "${target_group}" >/dev/null 2>&1; then
+      target_group="$(id -g "${TRIM_USERNAME}" 2>/dev/null || true)"
+    fi
+    if [ -z "${target_group}" ]; then
+      log_msg "Application group not found for ${TRIM_USERNAME}"
+      report_user_error "启动失败：无法解析应用用户组，请重新安装 fnAudio 后重试。"
+      return 1
+    fi
+    privilege_prefix=(setpriv "--reuid=${TRIM_USERNAME}" "--regid=${target_group}" "--init-groups")
+    export HOME="${TRIM_PKGHOME:-${HOME:-/tmp}}"
+    log_msg "Dropping service privileges to ${TRIM_USERNAME}:${target_group}"
+  fi
   # TRIM_API_TOKEN stays in the inherited environment. Passing it as `env
   # TRIM_API_TOKEN=...` put the secret in the child's argv, readable by every
   # local user through /proc/<pid>/cmdline.
-  cmd=("${PYTHON_BIN}" "${APP_ROOT}/server.py"
+  cmd=("${privilege_prefix[@]}" "${PYTHON_BIN}" "${APP_ROOT}/server.py"
     --host 0.0.0.0 --port "${SERVER_PORT}" --config "${TRIM_PKGETC}/config.json")
   if [ -n "${TRIM_API_TOKEN:-}" ]; then
     log_msg "Starting fnAudio with fnOS API token available"

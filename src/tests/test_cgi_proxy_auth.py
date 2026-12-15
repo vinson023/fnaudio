@@ -353,6 +353,34 @@ class CgiProxyAuthTests(unittest.TestCase):
                  patch.object(cgi_proxy.os.path, "isfile", side_effect=lambda candidate: candidate == path):
                 self.assertEqual(cgi_proxy.service_port(), 53199)
 
+    def test_service_port_reads_runtime_public_projection_used_by_package_user_mode(self):
+        with __import__("tempfile").TemporaryDirectory() as root:
+            public = os.path.join(root, "public")
+            os.mkdir(public)
+            with open(os.path.join(public, "service_port.json"), "w", encoding="utf-8") as handle:
+                handle.write('{"server_port": 54200}')
+            with patch.object(cgi_proxy, "header", side_effect=lambda name, default="": root if name == "TRIM_PKGVAR" else default):
+                self.assertEqual(cgi_proxy.service_port(), 54200)
+
+    def test_service_port_prefers_configured_port_over_the_runtime_projection(self):
+        with __import__("tempfile").TemporaryDirectory() as root:
+            etc = os.path.join(root, "etc")
+            public = os.path.join(root, "var", "public")
+            os.makedirs(etc)
+            os.makedirs(public)
+            with open(os.path.join(etc, "config.json"), "w", encoding="utf-8") as handle:
+                handle.write('{"server_port": 53199}')
+            with open(os.path.join(public, "service_port.json"), "w", encoding="utf-8") as handle:
+                handle.write('{"server_port": 54200}')
+            def header_value(name, default=""):
+                if name == "TRIM_PKGETC":
+                    return etc
+                if name == "TRIM_PKGVAR":
+                    return os.path.join(root, "var")
+                return default
+            with patch.object(cgi_proxy, "header", side_effect=header_value):
+                self.assertEqual(cgi_proxy.service_port(), 53199)
+
     def test_proxy_rejects_unsupported_request_methods_before_backend_call(self):
         raw = io.BytesIO()
         output = __import__("io").TextIOWrapper(raw, encoding="utf-8", newline="")

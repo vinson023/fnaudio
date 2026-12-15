@@ -724,7 +724,8 @@ $payload | ConvertTo-Json -Compress
         for expected in (
             '"config\\privilege"',
             '"config\\resource"',
-            'defaults.run-as=root',
+            'defaults.run-as=package',
+            'Packaged config/privilege must join the audio group for ALSA playback.',
             '"fnaudio/music"',
             '"fnaudio/data"',
             '"wizard_library_path"',
@@ -1227,6 +1228,69 @@ Check-Unsigned 'UNSIGNED_WITH_META' (Q 'UNSIGNED_WITH_META')
             "BAD_ALGORITHM": "algorithm must be RSA-SHA256",
             "PATH_ESCAPE": "invalid file path",
             "UNSIGNED_WITH_META": "unexpectedly contains META-INF",
+        }
+        for label, fragment in expectations.items():
+            self.assertTrue(rows.get(label, "").startswith("THREW:"), (label, rows.get(label)))
+            self.assertIn(fragment, rows[label], (label, rows[label]))
+
+    def test_packaged_privilege_gate_requires_package_user_and_audio_group(self):
+        powershell = self._powershell()
+        if powershell is None:
+            self.skipTest("no PowerShell available to run the privilege gate")
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("function Assert-PackagedPrivilege", script)
+        self.assertIn("Assert-PackagedPrivilege $privilegePath", script)
+        helpers = (
+            script[script.index("function Get-Sha256Hex"):script.index("$repoRoot = ")]
+            + script[script.index("function Get-ManifestKeyPattern"):script.index("function Get-SourceManifestLines")]
+        )
+        self.assertIn("function Assert-PackagedPrivilege", helpers)
+        self.assertNotIn("defaults.run-as=root", script)
+        variants = {
+            "VALID": {"defaults": {"run-as": "package"}, "username": "fnaudio", "groupname": "fnaudio", "join-groups": ["audio"]},
+            "ROOT": {"defaults": {"run-as": "root"}, "username": "fnaudio", "groupname": "fnaudio", "join-groups": ["audio"]},
+            "WRONG_USER": {"defaults": {"run-as": "package"}, "username": "otherapp_user", "groupname": "fnaudio", "join-groups": ["audio"]},
+            "WRONG_GROUP": {"defaults": {"run-as": "package"}, "username": "fnaudio", "groupname": "root", "join-groups": ["audio"]},
+            "MISSING_GROUP": {"defaults": {"run-as": "package"}, "username": "fnaudio", "groupname": "fnaudio"},
+            "EXTRA_GROUP": {"defaults": {"run-as": "package"}, "username": "fnaudio", "groupname": "fnaudio", "join-groups": ["audio", "video"]},
+        }
+        work = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, str(work), True)
+        for label, payload in variants.items():
+            (work / (label + ".json")).write_text(json.dumps(payload), encoding="utf-8")
+        driver = r"""
+$ErrorActionPreference = 'Stop'
+Set-StrictMode -Version Latest
+foreach ($label in @('VALID','ROOT','WRONG_USER','WRONG_GROUP','MISSING_GROUP','EXTRA_GROUP')) {
+    $path = Join-Path '%(work)s' ($label + '.json')
+    try {
+        Assert-PackagedPrivilege $path
+        Write-Output ($label + '=OK')
+    } catch {
+        Write-Output ($label + '=THREW:' + $_.Exception.Message)
+    }
+}
+""" % {"work": str(work).replace("'", "''")}
+        probe = work / "privilege-driver.ps1"
+        probe.write_text(helpers + driver, encoding="utf-8")
+        completed = subprocess.run(
+            [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+            capture_output=True, text=True, errors="replace", timeout=120)
+        self.assertEqual(completed.returncode, 0,
+                         (completed.stdout or "") + (completed.stderr or ""))
+        rows = {}
+        for line in completed.stdout.splitlines():
+            name, separator, value = line.partition("=")
+            if separator:
+                rows[name] = value
+        self.assertEqual(rows.get("VALID"), "OK", completed.stdout)
+        expectations = {
+            "ROOT": "root mode is not publishable",
+            "WRONG_USER": "must pin username to fnaudio",
+            "WRONG_GROUP": "must pin groupname to fnaudio",
+            "MISSING_GROUP": "must join the audio group",
+            "EXTRA_GROUP": "unexpected group 'video'",
         }
         for label, fragment in expectations.items():
             self.assertTrue(rows.get(label, "").startswith("THREW:"), (label, rows.get(label)))

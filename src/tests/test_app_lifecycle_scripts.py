@@ -182,7 +182,7 @@ class AppLifecycleScriptTests(unittest.TestCase):
     def test_main_starts_server_without_second_shell_parsing(self):
         root = self.project_root()
         main = (root / "src" / "cmd" / "main").read_text(encoding="utf-8")
-        self.assertIn('cmd=("${PYTHON_BIN}" "${APP_ROOT}/server.py"', main)
+        self.assertIn('cmd=("${privilege_prefix[@]}" "${PYTHON_BIN}" "${APP_ROOT}/server.py"', main)
         self.assertIn('nohup "${cmd[@]}" >> "${LOG_FILE}" 2>&1 &', main)
         self.assertNotIn('CMD="TRIM_API_TOKEN=', main)
         self.assertNotIn('nohup bash -c "${CMD}"', main)
@@ -305,7 +305,7 @@ class AppLifecycleScriptTests(unittest.TestCase):
             script = (root / "src" / "cmd" / name).read_text(encoding="utf-8")
             self.assertIn("umask 077", script)
             self.assertIn('chmod 600', script)
-            self.assertIn('chmod 644 "${UI_ROOT}/service_port.json"', script)
+            self.assertIn('chmod 644 "${runtime_dir}/service_port.json"', script)
         main = (root / "src" / "cmd" / "main").read_text(encoding="utf-8")
         self.assertIn('install -d -m 700 "${TRIM_PKGETC}" "${TRIM_PKGVAR}"', main)
         self.assertIn('chmod 600 "${PID_FILE}"', main)
@@ -319,7 +319,7 @@ class AppLifecycleScriptTests(unittest.TestCase):
         for name in ("install_callback", "upgrade_callback", "config_callback"):
             script = (root / "src" / "cmd" / name).read_text(encoding="utf-8")
             self.assertIn('service_port.json.tmp.$$"', script)
-            self.assertIn('mv -f -- "${service_port_tmp}" "${UI_ROOT}/service_port.json"', script)
+            self.assertIn('mv -f -- "${service_port_tmp}" "${runtime_dir}/service_port.json"', script)
             self.assertIn('echo "无法写入 service_port.json。" >&2', script)
             self.assertNotIn('service_port.json" 2>/dev/null || true', script)
 
@@ -363,6 +363,37 @@ class AppLifecycleScriptTests(unittest.TestCase):
         config = (root / "src" / "app" / "server" / "config.py").read_text(encoding="utf-8")
         self.assertNotIn("save_manifest_port", server)
         self.assertNotIn("save_manifest_port", config)
+
+
+    def test_packaged_privilege_runs_as_package_user_with_audio_group(self):
+        root = self.project_root()
+        privilege = json.loads((root / "src" / "config" / "privilege").read_text(encoding="utf-8"))
+        self.assertEqual(privilege["defaults"]["run-as"], "package")
+        self.assertEqual(privilege["username"], "fnaudio")
+        self.assertEqual(privilege["groupname"], "fnaudio")
+        self.assertEqual(privilege["join-groups"], ["audio"])
+
+    def test_lifecycle_scripts_hand_runtime_slots_to_the_package_user(self):
+        root = self.project_root()
+        for name in ("install_callback", "upgrade_callback", "config_callback", "main"):
+            script = (root / "src" / "cmd" / name).read_text(encoding="utf-8")
+            self.assertIn("handoff_runtime_ownership() {", script)
+            self.assertIn('chown -R "${TRIM_USERNAME}:${target_group}"', script)
+            self.assertIn("write_runtime_service_port() {", script)
+            self.assertIn('runtime_dir="${TRIM_PKGVAR}/public"', script)
+            self.assertIn('chmod 711 "${TRIM_PKGVAR}"', script)
+            self.assertIn('chmod 755 "${runtime_dir}"', script)
+        for name in ("install_callback", "upgrade_callback", "config_callback"):
+            script = (root / "src" / "cmd" / name).read_text(encoding="utf-8")
+            self.assertIn("handoff_runtime_ownership\n", script)
+        main = (root / "src" / "cmd" / "main").read_text(encoding="utf-8")
+        self.assertIn('privilege_prefix=(setpriv "--reuid=${TRIM_USERNAME}" "--regid=${target_group}" "--init-groups")', main)
+        self.assertIn("ensure_app_user_audio_group", main)
+        self.assertIn('usermod -aG audio "${TRIM_USERNAME}"', main)
+        self.assertIn('export HOME="${TRIM_PKGHOME:-${HOME:-/tmp}}"', main)
+        cmd_line = next(line for line in main.splitlines() if line.strip().startswith("cmd=("))
+        self.assertIn('"${privilege_prefix[@]}"', cmd_line)
+        self.assertNotIn("TRIM_API_TOKEN", cmd_line)
 
 
 class UninstallPurgeTests(unittest.TestCase):

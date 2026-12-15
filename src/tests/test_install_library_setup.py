@@ -45,7 +45,9 @@ class InstallLibrarySetupTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
             saved = json.loads(config.read_text(encoding="utf8"))
             self.assertEqual(saved["server_port"], port)
-            self.assertEqual(json.loads((ui / "service_port.json").read_text(encoding="utf8"))["server_port"], port)
+            runtime_port = fixture / "var/public/service_port.json"
+            self.assertEqual(json.loads(runtime_port.read_text(encoding="utf8"))["server_port"], port)
+            self.assertFalse((ui / "service_port.json").exists())
             if previous is not None:
                 self.assertEqual(saved["library_paths"], previous["library_paths"])
                 self.assertEqual(saved["renderer_name"], previous["renderer_name"])
@@ -83,7 +85,7 @@ class InstallLibrarySetupTests(unittest.TestCase):
             self.skipTest("bash is unavailable")
         source = (ROOT / "src/cmd/install_callback").read_text(encoding="utf8")
         first = source[source.index('library_path="${wizard_library_paths'):source.index('server_port="${wizard_server_port')]
-        second = source[source.index('if [ -n "${existing_library_path}" ]'):source.index('if ! mkdir -p "${UI_ROOT}"')]
+        second = source[source.index('if [ -n "${existing_library_path}" ]'):source.index('if ! write_runtime_service_port "${server_port}"')]
         env = dict(os.environ, existing_library_path=existing, wizard_library_path=wizard, TRIM_APPDEST="/var/apps/fnaudio")
         env.pop("wizard_library_paths", None)
         result = subprocess.run([bash, "--noprofile", "--norc"], input=first + second + '\nprintf "%s" "$library_path"\n', env=env, text=True, encoding="utf8", errors="replace", capture_output=True, timeout=15)

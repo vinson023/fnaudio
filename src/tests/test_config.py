@@ -7,7 +7,7 @@ import unittest
 
 sys.path.insert(0, "app/server")
 
-from config import MAX_CONFIG_FILE_BYTES, load_config, save_config, save_proxy_port
+from config import MAX_CONFIG_FILE_BYTES, load_config, proxy_port_path, save_config, save_proxy_port
 from metadata_provider_config import default_metadata_provider_config
 
 
@@ -25,6 +25,27 @@ class ConfigTests(unittest.TestCase):
             self.assertTrue(save_proxy_port(root, True))
             with open(os.path.join(root, "service_port.json"), "r", encoding="utf-8") as fh:
                 self.assertEqual(json.load(fh)["server_port"], 53199)
+
+    def test_proxy_port_uses_runtime_public_directory_when_trim_pkgvar_is_set(self):
+        previous = os.environ.pop("TRIM_PKGVAR", None)
+        try:
+            with tempfile.TemporaryDirectory() as root:
+                os.environ["TRIM_PKGVAR"] = os.path.join(root, "var")
+                expected = os.path.join(root, "var", "public", "service_port.json")
+                self.assertEqual(proxy_port_path(os.path.join(root, "ui")), expected)
+                self.assertTrue(save_proxy_port(os.path.join(root, "ui"), 53201))
+                with open(expected, "r", encoding="utf-8") as fh:
+                    self.assertEqual(json.load(fh), {"server_port": 53201})
+                self.assertFalse(os.path.exists(os.path.join(root, "ui", "service_port.json")))
+                del os.environ["TRIM_PKGVAR"]
+                self.assertEqual(
+                    proxy_port_path(os.path.join(root, "ui")),
+                    os.path.join(root, "ui", "service_port.json"),
+                )
+        finally:
+            os.environ.pop("TRIM_PKGVAR", None)
+            if previous is not None:
+                os.environ["TRIM_PKGVAR"] = previous
 
     def test_numeric_settings_reject_booleans_and_keep_string_compatibility(self):
         with tempfile.TemporaryDirectory() as root:

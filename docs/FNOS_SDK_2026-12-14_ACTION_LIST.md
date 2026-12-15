@@ -2,7 +2,7 @@
 
 - 核对基准：`D:\fnOS开发文档2026-12-14`（36 页：25 篇开发文档 + 11 篇开放 API，更新日志最新 2026-12-03/12-02），对照项目当前分支 `codex/release-0.2.61`（0.2.188）。
 - 范围：仅收录会阻塞上架或造成安装/兼容性硬冲突的 4 项（原评估 P0）。P1/P2 见对话中的完整评估。
-- 结论：第 1 项（FPK 签名）与第 3 项短期改动（`platform=x86` + 打包守卫）已实施，第 3 项随 0.2.189 发布、部署到 `.141`；第 2、4 项仍未改动代码，均为“待决策/待实施”，工作量大，必须先立项再动代码。
+- 结论：第 1 项（FPK 签名）、第 3 项短期改动（`platform=x86` + 打包守卫）与第 2 项降权（R656，代码与单测完成、真机回归待做）已实施；第 3 项随 0.2.189 发布、部署到 `.141`；第 4 项仍为“待决策/待实施”。
 - P1/P2 进展（2026-12-15 · R652）：非上架项第 5（TRIM_TEMP_LOGFILE 用户可见错误）、第 8（manifest 补 `os_min_version`/`changelog`）、第 12 项（`TRIM_API_TOKEN` 移出子进程 argv）已实施且各有单测；第 7 项的内部文档（`references/FNOS_API_EVALUATION.md`、`ARCHITECTURE.md`）已勘误，旧镜像（2026-09-25 快照）未重抓。以上内容均随 0.2.189 发布（tag `v0.2.189`，2026-12-15）并部署到 `.141`。
 
 ## 总览
@@ -10,7 +10,7 @@
 | # | 主题 | 优先级 | 性质 | 工作量 |
 |---|------|--------|------|--------|
 | 1 | FPK 未使用开发者证书签名，fnpack 仍是 1.2.3 ✅ 已实施（R654/R655） | P0 | 上架阻塞 | 小～中 |
-| 2 | `run-as: root` 与“root Web 服务不能上架”冲突 | P0 | 上架阻塞 | 大（需真机回归） |
+| 2 | `run-as: root` 与“root Web 服务不能上架”冲突 ✅ 已实施代码（R656，真机回归待做） | P0 | 上架阻塞 | 大（需真机回归） |
 | 3 | `platform=all` 与包内 55 个 x86_64 二进制不符 | P0 | 安装/兼容冲突 | 小（短期）/ 中（长期） |
 
 > 状态更新（2026-12-15 · R649）：**第 3 项短期改动已实施**——`src/manifest` 改为 `platform=x86`，`tools/build_release.ps1` 在进入 `fnpack build` 前校验 staging 内 ELF 架构，`src/tests/test_build_release_script.py` 新增两条守卫测试。第 1、2、4 项仍为待实施；第 3 项的中期 ARM 支持（aarch64 版 mpd 或按架构拆包）未开始。该改动已随 0.2.189 出包（tag `v0.2.189`）并部署到 `.141`，运行中的 `/var/apps/fnaudio/manifest` 已是 `platform=x86`。
@@ -45,6 +45,8 @@
 - **验收**：`fnpack build --help` 出现签名参数；发布模式产出的 FPK 顶层出现 `META-INF/` 且 `fnpack cert status` 显示有效证书；未配凭据时发布模式硬失败。
 
 ## 2. 从 `run-as: root` 降权到包用户
+
+> **已实施代码（2026-12-15 · R656，真机回归待做；未升版本、未出包、未部署）**：`src/config/privilege` 切到 `run-as: package`、`username`/`groupname=fnaudio`、`join-groups=["audio"]`。四个生命周期脚本新增 `handoff_runtime_ownership`（仅在 root 下把 `TRIM_PKGETC/PKGVAR/PKGTMP/PKGHOME` chown 给包用户）与 `write_runtime_service_port`（端口文件改写到 `${TRIM_PKGVAR}/public/service_port.json`，父目录 0711/`public` 0755/文件 0644，原子替换），不再写只读的打包 `ui/` 树；`cmd/main start` 在 root 下启动前交接属主、用 `ensure_app_user_audio_group` 补 `audio` 组，并以 `setpriv --reuid/--regid/--init-groups` 直接 exec `server.py`（PID 不变，PID 文件/status/stop 仍按 cmdline 匹配；缺用户/setpriv/组时写用户可见错误并失败）。`config.py` 新增 `proxy_port_path()`、`save_proxy_port()` 在 `TRIM_PKGVAR` 存在时写 `public/service_port.json`；`cgi_proxy.service_port()` 在 `TRIM_PKGETC/config.json` 之后读 `TRIM_PKGVAR/public/service_port.json` 并补两个 @appdata 路径，旧 `ui/service_port.json` 仅回退。`build_release.ps1` 新增 `Assert-PackagedPrivilege`（成品必须 package + fnaudio + 仅 `audio` 组），`build_beta_fpk.ps1` 同步。单测：`test_app_lifecycle_scripts.py`、`test_install_library_setup.py`、`test_config.py`、`test_cgi_proxy_auth.py`、`test_build_release_script.py` 已同步并新增（含 `Assert-PackagedPrivilege` 六夹具行为测试）。**尚未做的真机回归**：`ps` 确认 `server.py`/`mpd` 为 fnaudio；安装、从 0.2.189 root 模式升级（重点：旧 `@appconf/@appdata` 为 root:root 0700 且 ACL mask 为空，需平台重置权限）、配置保存、启停、曲库扫描、MPD 播放/USB DAC、DLNA 发现与推送、Tag 写回、卸载 purge。详见 `DECISIONS.md` D-068。
 
 - **位置**
   - `src/config/privilege`：`{"defaults": {"run-as": "root"}}`
@@ -116,10 +118,10 @@
 
 1. **第 3 项短期改动**（`platform=x86` + 守卫）：改一处配置和脚本校验，先消除 ARM 安装不可用的硬伤。
 2. **第 1 项签名**：升级 fnpack、跑通 `cert import` 与签名构建，产出第一个可上架的签名包（不涉及运行时）。
-3. **第 2 项降权专项**：设计 → 真机回归 → 切换 `run-as=package`，是上架前最大的一块。
+3. **第 2 项降权专项**：代码已切换 `run-as=package`（R656），下一步是按上方回归清单在真机完成升级、播放、DLNA、Tag 写回与卸载验收。
 4. **第 4 项网关迁移**：先真机确认 CGI 兼容窗口，再按设计记录逐层迁移；可与第 2 项并行推进。
 
 ## 明确不在本清单内
 
 - 之前评估的 P1/P2 项（`TRIM_TEMP_LOGFILE` 错误通道、JS SDK 0.7.0 与 `openAppAuth` 授权链路、旧文档镜像与 `FNOS_API_EVALUATION.md` 失实、`os_min_version`/`changelog`、`service_port` 向导变量、`feature.app`、路径/鉴权 FAQ 复核、token 传参等）不在本次整理范围。
-- 第 1 项已在 2026-12-15 按负责人「把第 1 项做完」指令实施（R654/R655）；第 2/4 项仍待立项实施。0.2.189（R653）已出包、打 tag `v0.2.189` 并部署到 `.141`，其 FPK 产出时签名为规则生效前。
+- 第 1 项已在 2026-12-15 按负责人「把第 1 项做完」指令实施（R654/R655）；第 2 项随后按「接着做第 2 项」实施代码与单测（R656，真机回归待做）；第 4 项仍待立项实施。0.2.189（R653）已出包、打 tag `v0.2.189` 并部署到 `.141`，其 FPK 产出时签名为规则生效前，且仍为 root 模式。

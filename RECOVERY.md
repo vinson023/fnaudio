@@ -85,7 +85,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File tools\index_release_evidence
 - `upmpdcli_renderer.py` 只做外部兼容探测，不由 fnAudio 管理、不可选且不占用音频设备。
 - MPD 默认 `mixer_type=none` 保持 bit-perfect；hardware 只接受真实 Playback Volume 控件，不可用时回退固定音量；software 明确不是 bit-perfect。
 - 私有目录/文件分别为 `0700/0600`，公开 UI 目录/文件为 `0755/0644`；媒体 Tag 原子替换保留原属主和 mode。
-- 主服务暂保留 fnOS 声明的 root 身份，直到有可靠共享目录 ACL、ALSA 组和 SSDP 权限契约。
+- 主服务与 MPD 以 fnOS 包用户运行（`config/privilege`: `run-as=package`，`username`/`groupname=fnaudio`，`join-groups=["audio"]`）；`@appconf/@appdata/@apptemp/@apphome` 归包用户，端口文件在 `@appdata/fnaudio/public/service_port.json`（父目录 0711、`public/` 0755、文件 0644）；旧 root 安装升级时由 `handoff_runtime_ownership` 交接属主、`cmd/main` 用 `setpriv` 直接 exec 降权。
 
 ## 关键路径
 
