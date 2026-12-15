@@ -22,6 +22,8 @@
 
 ## 1. FPK 签名与 fnpack 升级
 
+> **进展（2026-12-15 · R654）**：`tools/fnpack.exe` 已从 1.2.3 换成快照的 1.3.4（SHA-256 `26C2B71A…DD60DEA`）；开发者证书已签发并 `fnpack cert import` 成功（`subject CN=fnOS Development: dev_c9b8a7df2b (1867665370)`，有效期 2026-12-15→2027-12-15，本地状态 ready），材料放在仓库外 `D://飞牛开发者证书//`。试签 0.2.189 到 `_external/signed-fpk-test`，顶层已有 `META-INF/{checksums.json,developer.crt,signature.json}`，provenance `fnpack_sha256` 已是 1.3.4。**剩余**：`build_release.ps1` 区分发布/调试签名模式、校验成品 `META-INF`、CI 密钥注入与文档更新；未升版本、未重发 0.2.189。
+
 - **位置**
   - `tools/fnpack.exe`（实测 `--help` 输出 `Version 1.2.3`，只有 `build`/`create` 两个子命令）
   - `tools/build_release.ps1` 第 359 行：`& $FnpackPath build --directory $stageRoot`（无签名参数）

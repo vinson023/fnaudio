@@ -5,6 +5,13 @@
 
 ## 决策列表
 
+### D-066：开发者证书与 fnpack 1.3.4 落地——证书材料放仓库外，签名由 fnpack 本地完成
+
+- 状态：已落地（R654，2026-12-15；未升版本、未重发）
+- 背景：fnOS 2026-12-14 文档要求正式提交的 FPK 必须由当前开发者的有效证书签名，且 `fnpack` 需 1.3.3+；原来 `tools/fnpack.exe` 是 1.2.3，无法签名。
+- 决策：① 证书材料统一放 `D://飞牛开发者证书//`（`developer.key`/`developer.csr`/`developer.crt`），不入仓库（原 `.secrets\fnos-developer` 已删除）；② `tools/fnpack.exe` 升级到文档快照的 1.3.4；`fnpack cert import` 把私钥与证书导入本地 `%APPDATA%\fnpack\certificates\`，`cert status` 校验；③ 试签验证只写入 `_external/signed-fpk-test`，不覆盖已发布的 `artifacts/0.2.189`。
+- 影响：当前签名证书 subject 为 `CN=fnOS Development: dev_c9b8a7df2b (1867665370)`，有效期 2026-12-15→2027-12-15，绑定开发者账号（同账号下的应用共用）；之后默认 `fnpack build` 会产出含 `META-INF/` 的签名包。`build_release.ps1` 尚未区分发布/调试签名模式，也未校验成品 `META-INF`，属于 ACTION_LIST 第 1 项剩余工作。
+
 ### D-065：0.2.189 把打 tag、GitHub Release 与 NAS 部署一起完成
 
 - 状态：已发布并部署（R653，2026-12-15；`192.168.5.141` 运行 0.2.189）
