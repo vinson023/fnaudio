@@ -1,0 +1,119 @@
+# fnOS 开发文档（2026-12-14 快照）P0 更新建议清单
+
+- 核对基准：`D:\fnOS开发文档2026-12-14`（36 页：25 篇开发文档 + 11 篇开放 API，更新日志最新 2026-12-03/12-02），对照项目当前分支 `codex/release-0.2.61`（0.2.188）。
+- 范围：仅收录会阻塞上架或造成安装/兼容性硬冲突的 4 项（原评估 P0）。P1/P2 见对话中的完整评估。
+- 结论：4 项都尚未改动代码，均为“待决策/待实施”状态；其中第 2、4 项工作量大，必须先立项再动代码。
+
+## 总览
+
+| # | 主题 | 优先级 | 性质 | 工作量 |
+|---|------|--------|------|--------|
+| 1 | FPK 未使用开发者证书签名，fnpack 仍是 1.2.3 | P0 | 上架阻塞 | 小～中 |
+| 2 | `run-as: root` 与“root Web 服务不能上架”冲突 | P0 | 上架阻塞 | 大（需真机回归） |
+| 3 | `platform=all` 与包内 55 个 x86_64 二进制不符 | P0 | 安装/兼容冲突 | 小（短期）/ 中（长期） |
+
+> 状态更新（2026-12-15 · R649）：**第 3 项短期改动已实施**——`src/manifest` 改为 `platform=x86`，`tools/build_release.ps1` 在进入 `fnpack build` 前校验 staging 内 ELF 架构，`src/tests/test_build_release_script.py` 新增两条守卫测试。第 1、2、4 项仍为待实施；第 3 项的中期 ARM 支持（aarch64 版 mpd 或按架构拆包）未开始。
+| 4 | `index.cgi` 已从文档移除，需迁移统一网关 | P0 | 兼容性风险 | 大（全链路 + 真机） |
+
+---
+
+## 1. FPK 签名与 fnpack 升级
+
+- **位置**
+  - `tools/fnpack.exe`（实测 `--help` 输出 `Version 1.2.3`，只有 `build`/`create` 两个子命令）
+  - `tools/build_release.ps1` 第 359 行：`& $FnpackPath build --directory $stageRoot`（无签名参数）
+  - 产物 `artifacts/0.2.188/fnaudio-0.2.188-fnpack.fpk`：顶层为 `ICON.PNG`、`ICON_256.PNG`、`app.tgz`、`cmd`、`config`、`manifest`、`wizard`，无 `META-INF/`
+  - 文档：`docs/DEPLOY_AND_VERIFY.md` §1.2/§2；CI `.github/workflows/verify.yml`
+  - 快照自带：`D:\fnOS开发文档2026-12-14\tools\fnpack-1.3.4-windows-amd64.exe`、`tools\OpenSSL\`
+- **更新原因**
+  - 新《应用签名》页：正式提交应用前必须使用当前开发者的有效证书签名 `.fpk`；`--nosign` 仅用于本地调试；缺少可信签名、证书无效/已注销、证书不属于当前开发者的包，开发者中心不受理。
+  - 新《fnpack》页：签名能力在 1.3.3+ 提供（快照提供 1.3.4），验证方式 `fnpack cert --help`、`fnpack build --help`。当前 1.2.3 打包必然产出无签名包，提交即被拒。
+- **建议修改内容**
+  1. 用快照的 1.3.4 替换 `tools/fnpack.exe`，记录新 SHA-256（provenance 已有 `fnpack_sha256` 字段，自动跟随）。
+  2. 新增签名环境流程：`openssl` 生成私钥 + CSR → 开发者中心申请/下载 `developer.crt` → `fnpack cert import -key <key> -crt <crt>` → `fnpack cert status` 确认；私钥与证书只放 `.secrets/` 或仓库外，不入库。
+  3. `build_release.ps1` 区分两种模式：
+     - 发布模式（默认）：要求签名凭据就绪，校验输出 FPK 内含 `META-INF/{signature.json,checksums.json,developer.crt}`；缺失则失败。
+     - 本地调试模式（显式开关，如 `-Unsigned`）：传 `--nosign`，并在产物说明与 provenance 中标注“未签名，仅调试，不可上架”。
+  4. CI/verify 无密钥环境只跑调试模式，或跳过发布构建；发布流水线通过 secrets 注入 `FNAUDIO_FNPACK_KEY/CERT`。
+  5. 同步更新 `docs/DEPLOY_AND_VERIFY.md`，补充签名步骤、证书更换与失效处理。
+- **影响范围**：`tools/build_release.ps1`、`tools/fnpack.exe`、相关 Python 单测（`test_build_release_script.py`、清单/哈希断言）、provenance 字段、发布文档与 CI；**不影响运行时**，但决定能否提交上架。
+- **验收**：`fnpack build --help` 出现签名参数；发布模式产出的 FPK 顶层出现 `META-INF/` 且 `fnpack cert status` 显示有效证书；未配凭据时发布模式硬失败。
+
+## 2. 从 `run-as: root` 降权到包用户
+
+- **位置**
+  - `src/config/privilege`：`{"defaults": {"run-as": "root"}}`
+  - `src/manifest`：`install_type=root`
+  - `src/cmd/main`：以 root 启动 `server.py` 与 MPD 子进程
+  - `tools/build_release.ps1`：打包后校验 `run-as` 等配置与源一致
+  - 文档：`RECOVERY.md` L88、`ARCHITECTURE.md` §7、`docs/FILE_PERMISSIONS_AND_PATH_BOUNDARIES.md` L27
+- **更新原因**
+  - FAQ 明确：“应用应以独立的包用户运行，仅授予所需权限。配置 `run-as=root`，或 Web 服务、后台监听进程长期以 root 运行的应用不能上架。”
+  - FAQ 给出的替代形态：`config/privilege` 保持包用户运行，用 `join-groups` 加入设备所需用户组（示例 `["video","render"]`）。
+- **建议修改内容**
+  1. 立“降权”专项（设计记录 + TODO 上架阻塞项），分阶段推进，不在没做真机回归前直接把 `run-as` 改成 `package`。
+  2. 梳理 root 依赖清单并给出替代方案：
+     - 运行时文件/目录属主：安装/升级回调把 `${TRIM_PKGVAR}`、缓存、分享目录 chown 给包用户；
+     - ALSA / USB DAC：通过 `join-groups` 加入音频/设备组（`audio`、`video` 等，按实测设备节点属组定）；
+     - SSDP 1900 / 多播、DLNA 推送：确认组用户下 socket 与防火墙行为；
+     - 音乐库 Tag/封面写回：共享目录 ACL 由 `config/resource` + 用户授权流程解决，不再靠 root 绕过；
+     - MPD 子进程与运行时依赖：`runuser -u "$TRIM_USERNAME" -- ...` 启动，保留 PID/停止逻辑。
+  3. `src/cmd/*` 启动对外服务前降权（`cmd/main` 先做端口与环境准备，再用 `runuser` 拉起 `server.py`）。
+  4. 同步：`build_release.ps1` 与相关单测里的 `run-as` 断言、权限文档、`ARCHITECTURE.md`、`RECOVERY.md`、真机验收清单。
+- **影响范围**：**大**。文件属主/权限、设备节点访问、SSDP 发现、MPD 子进程、Tag 写回、分享目录 ACL 都需要真机逐项回归；牵涉构建校验、单测与多份文档。不能只改 JSON。
+- **验收**：包用户下安装、启动、曲库扫描、MPD 播放、USB DAC 输出、DLNA 发现/推送、Tag 写回、升级/卸载清理全部通过；进程树中 `server.py`/`mpd` 非 root。
+
+## 3. `platform=all` 与单架构二进制冲突
+
+> **短期已实施（R649，2026-12-15）**：`src/manifest` → `platform=x86`（附注释说明 target/ 只有 x86_64 二进制）；`tools/build_release.ps1` 新增 `Get-ElfArchitecture` 与 `Assert-StagedPlatformArchitectures`（`platform` 只接受 `x86`/`arm`/`all`；声明 `all` 时在 `fnpack build` 前扫描 staging 的全部 ELF，必须同时覆盖 x86_64 与 aarch64，无 ELF 的负载仍放行），成品 manifest 的身份校验键加入 `platform`；`src/tests/test_build_release_script.py` 新增 `test_platform_all_requires_both_architectures_in_the_staged_payload`（9 个夹具真实跑 PowerShell 守卫）与 `test_manifest_platform_declares_the_architecture_the_payload_ships`。本轮未重新出包，0.2.188 产物仍是旧声明；中期项（aarch64 二进制或拆包）未开始。
+
+- **位置**
+  - `src/manifest`：`platform=all`
+  - `src/app/target/`：git 跟踪 55 个文件，逐个读取 ELF `e_machine` 全部为 `x86_64`（`target/bin/mpd` 与 `target/lib/*.so*`）
+  - 成品 FPK 的 `app.tgz`：363 个条目，包含 `target/bin/mpd`、`target/lib/libWildMidi.so.2` 等；`README.md` L12 写的是“fnOS x86”
+  - 构建 staging：`tools/build_release.ps1`
+- **更新原因**
+  - Manifest 文档：`platform` 的 `all` 表示同时支持 x86 和 ARM，**仅当应用包不包含特定架构二进制时使用**。
+  - FAQ：`all` 必须同时支持 x86_64 / aarch64 并分别验证，否则应拆分 x86、arm 两个包。
+  - 当前 ARM 设备安装 `platform=all` 的包后，`mpd` 和库无法加载，播放链路实际不可用；同时与 README 的 x86 描述自相矛盾。
+- **建议修改内容**
+  1. **短期（立即）**：`src/manifest` 改 `platform=x86`；在打包脚本加守卫：`platform=all` 时扫描 staging 中所有 ELF，若存在单一架构（或存在任何特定架构二进制）则失败；同步单测断言。
+  2. **中期（要恢复 `all` 时）**：获取/构建 aarch64 版 `mpd` 及其依赖库（或按架构分包：x86 包、arm 包各自携带对应 `target/`；或在 staging 按目标架构选库）；在真实 ARM 设备上验证安装、扫描与播放后再改回 `all`。
+  3. 修订 `README.md` 与发布文档中的架构说明；评估体积影响（每架构一套 MPD+库）。
+- **影响范围**：manifest、staging 与打包校验、单测（manifest 对齐/版本断言）、发布文档；ARM 设备的实际可用性。改动本身小，缺的是 ARM 二进制来源与验证。
+- **验收**：`platform=x86` 包在 x86_64 设备上完整可用；若提供 arm 包，ARM 设备上 `mpd --version` 与播放正常；`platform=all` 时脚本能拦截单架构 ELF。
+
+## 4. `index.cgi` 移除后的统一网关迁移
+
+- **位置**
+  - `src/app/ui/config`：`url=/cgi/ThirdParty/fnaudio/index.cgi/`，无 `gatewayPrefix` / `gatewaySocket` / `protocol`
+  - `src/app/ui/index.cgi`、`src/app/ui/cgi_proxy.py`、`src/cmd/{main,install_callback,config_callback}` 的 `service_port.json` 机制
+  - Android：`core/.../ConnectionProfile.java` L285、`app/.../MainActivity.java` L441/822/1128–1151、`app/.../FnConnectActivity.java` L68
+  - 工具与文档：`tools/install_via_app_center.js` L29、`tools/deploy_fpk.py`、`docs/DEPLOY_AND_VERIFY.md`、`docs/FNOS_APPCENTER_INSTALL_TEST.md`
+  - 测试：`src/tests/test_fnos_native_app_launch.py`、`test_cgi_proxy_auth.py`、`test_install_library_setup.py`
+- **更新原因**
+  - 2026-12-02 更新日志移除 `index.cgi` 方案（旧镜像独有的 `docs__core-concepts__index-cgi.md` 页面已删除），入口示例、快速开始与 Native 示例统一改为统一网关：`gatewayPrefix` + `gatewaySocket`（`${TRIM_APPDEST}/app.sock`）、`protocol=""`、不再声明 `service_port`，示例最低系统 `os_min_version=1.1.3100`。
+  - 当前页面入口、API 路由、Android 原生桥、安装验收脚本都绑定 CGI 路径；文档未承诺旧入口在目标系统上仍长期可用。
+- **建议修改内容**
+  1. **先确认兼容窗口**：在目标 fnOS 版本（`.141` 测试机）上实测旧 `index.cgi` 入口是否仍可打开、App Center 安装/升级/配置回调是否正常，结论记入 `DECISIONS.md`。
+  2. **网关层设计**（设计记录先行）：监听 `${TRIM_APPDEST}/app.sock`，处理 `/app/fnaudio` 前缀与宿主注入的 `X-Trim-Userid` / `X-Trim-Isadmin` / `X-Trim-Username`；明确 WebSocket/流式音频与 Range 请求的转发方式；保留现有 token/scope 校验与 `X-Fnaudio-Internal` 信任边界（外部不可伪造）；或评估让服务直接监听 UDS、去掉 CGI 代理层。
+  3. **入口配置**：`src/app/ui/config` 改为 `gatewayPrefix: /app/fnaudio` + `gatewaySocket` + `protocol: ""`，移除 `service_port` 声明；相应调整 `service_port.json` 与启动/停止探测逻辑。
+  4. **客户端**：Android `ConnectionProfile`、`MainActivity` 登录落地 URL、`FnConnectActivity` 的中继/直连 URL 白名单同步改造；`tools/install_via_app_center.js`、`deploy_fpk.py` 与验收文档更新。
+  5. **测试**：改写 `test_fnos_native_app_launch.py`、`test_cgi_proxy_auth.py` 等与 CGI 路径绑定的断言，新增网关路由/头部注入/鉴权保持用例；真机回归安装、登录、播放、后台保活。
+  6. 迁移完成前，**冻结新增任何 CGI 路径依赖**。
+- **影响范围**：**全链路大改**（Web 入口、服务端路由与鉴权、Android 三处、安装/验收工具、多份文档与测试），必须在真机上验证；建议单独立项，不与第 1、3 项混做。
+- **验收**：`index.cgi` 不再是必需入口；网关路径下桌面/App 容器打开、登录、库扫描、播放/流式、WebSocket、升级/配置/卸载均正常；外部直连仍被拒。
+
+---
+
+## 建议执行顺序
+
+1. **第 3 项短期改动**（`platform=x86` + 守卫）：改一处配置和脚本校验，先消除 ARM 安装不可用的硬伤。
+2. **第 1 项签名**：升级 fnpack、跑通 `cert import` 与签名构建，产出第一个可上架的签名包（不涉及运行时）。
+3. **第 2 项降权专项**：设计 → 真机回归 → 切换 `run-as=package`，是上架前最大的一块。
+4. **第 4 项网关迁移**：先真机确认 CGI 兼容窗口，再按设计记录逐层迁移；可与第 2 项并行推进。
+
+## 明确不在本清单内
+
+- 之前评估的 P1/P2 项（`TRIM_TEMP_LOGFILE` 错误通道、JS SDK 0.7.0 与 `openAppAuth` 授权链路、旧文档镜像与 `FNOS_API_EVALUATION.md` 失实、`os_min_version`/`changelog`、`service_port` 向导变量、`feature.app`、路径/鉴权 FAQ 复核、token 传参等）不在本次整理范围。
+- 未授权出包、打 tag、部署 NAS；本清单只做建议，不代表已实施。

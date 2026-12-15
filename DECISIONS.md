@@ -5,6 +5,21 @@
 
 ## 决策列表
 
+### D-062：包声明 `platform=x86` 与负载的 x86_64 二进制保持一致，打包时按 ELF 架构拦截
+
+- 状态：已实现（R649）
+- 背景：`src/app/target/` 随包分发的 `mpd` 与动态库共 55 个 ELF 全是 `x86_64`，而 `src/manifest` 声明
+  `platform=all`；fnOS 会据此把包推给 ARM 设备，安装后 `mpd` 无法执行。2026-12-14 开发文档要求
+  `platform=all` 仅用于不含特定架构二进制、且双架构都验证过的包，`README.md` 本身写的是 fnOS x86。
+- 决策：① `src/manifest` 声明 `platform=x86`，并在旁边注明原因；② `tools/build_release.ps1` 校验
+  `platform` 只能是 `x86`/`arm`/`all`，且声明 `all` 时在 `fnpack build` 之前扫描 staging 树的每个 ELF
+  头（两种字节序都读），必须同时出现 `x86_64` 与 `aarch64`，否则失败并提示改声明或补齐双架构；
+  没有任何 ELF 的负载仍允许 `all`；③ 成品 manifest 与源 manifest 的一致性校验加入 `platform`；
+  ④ 测试钉住 `src/manifest` 的 `platform=x86` 与 `target/` 只有 `x86_64` 这两件事，将来补了 aarch64
+  二进制会先变红再决定是否恢复 `all`。
+- 影响：只影响打包门禁与 manifest 声明，不改运行时；0.2.188 及更早的 FPK 仍带旧的 `platform=all`，
+  需下次出包才生效。要重新支持 ARM，须补 aarch64 版 `mpd` 与依赖库（或按架构分包）并在 ARM 真机验证。
+
 ### D-061：登录失败必须报真实原因，换字段名的降级只在 fnOS 不认请求时执行
 
 - 状态：已实现（R607，待随 0.2.165 发版）

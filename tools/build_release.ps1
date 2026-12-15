@@ -97,6 +97,81 @@ function Assert-PackagedInstallTarget([string]$SourceText, [string]$PackagedText
     }
 }
 
+function Get-ElfArchitecture([string]$Path) {
+    # Reads the fixed 20-byte ELF identification header and names the machine the
+    # file was built for.  Packaging needs this to check a manifest that claims
+    # multi-architecture support against the binaries that actually ship.
+    $header = New-Object byte[] 20
+    $stream = [IO.File]::OpenRead($Path)
+    try {
+        $read = $stream.Read($header, 0, $header.Length)
+    }
+    finally {
+        $stream.Dispose()
+    }
+    if ($read -lt 20 -or $header[0] -ne 0x7F -or $header[1] -ne 0x45 -or $header[2] -ne 0x4C -or $header[3] -ne 0x46) {
+        return $null
+    }
+    if ($header[5] -eq 1) {
+        $machine = [int]$header[18] + ([int]$header[19] * 256)
+    }
+    elseif ($header[5] -eq 2) {
+        $machine = ([int]$header[18] * 256) + [int]$header[19]
+    }
+    else {
+        return ("elf-unknown-data-0x{0:X2}" -f [int]$header[5])
+    }
+    switch ($machine) {
+        0x3E { return "x86_64" }
+        0x03 { return "x86" }
+        0xB7 { return "aarch64" }
+        0x28 { return "arm" }
+        0xF3 { return "riscv32" }
+        0xE3 { return "riscv64" }
+        default { return ("elf-machine-0x{0:X2}" -f $machine) }
+    }
+}
+
+function Assert-StagedPlatformArchitectures([string]$Root, [string]$Platform) {
+    # fnOS uses manifest platform to decide which devices may install the package.
+    # "all" promises both x86_64 and aarch64; a payload whose ELF files only cover
+    # one architecture would be installed on the other and then fail when mpd is
+    # executed there.  Fail the build instead of shipping that mismatch.
+    if (@("x86", "arm", "all") -notcontains $Platform) {
+        throw "src/manifest platform must be x86, arm or all; got '$Platform'."
+    }
+    if ($Platform -ne "all") {
+        return
+    }
+    $architectures = @()
+    $elfCount = 0
+    foreach ($file in Get-ChildItem -LiteralPath $Root -Recurse -File -Force) {
+        $architecture = Get-ElfArchitecture $file.FullName
+        if ($null -eq $architecture) {
+            continue
+        }
+        $elfCount++
+        if ($architectures -notcontains $architecture) {
+            $architectures += $architecture
+        }
+    }
+    # A package with no architecture-specific binaries at all is what platform=all
+    # is documented for, so an empty ELF set stays valid.
+    if ($elfCount -eq 0) {
+        return
+    }
+    $missing = @()
+    foreach ($required in @("x86_64", "aarch64")) {
+        if ($architectures -notcontains $required) {
+            $missing += $required
+        }
+    }
+    if ($missing.Count -gt 0) {
+        $found = ($architectures | Sort-Object) -join ", "
+        throw ("src/manifest platform=all promises both x86_64 and aarch64, but the staged ELF payload ({0} files) only covers [{1}]; missing {2}. Declare platform=x86 or platform=arm, or ship both architectures." -f $elfCount, $found, ($missing -join ", "))
+    }
+}
+
 function Get-GradleVersionCodePattern() {
     # Gradle spells the key "versionCode 303" with a space rather than an equals sign,
     # so its shape differs from Get-ManifestKeyPattern -- its line rule does not.  This
@@ -238,6 +313,10 @@ if ((Get-ManifestValue $manifest "appname") -ne "fnaudio") {
 if ((Get-ManifestValue $manifest "version") -ne $version) {
     throw "VERSION and src/manifest version differ."
 }
+$platform = Get-ManifestValue $manifest "platform"
+if (@("x86", "arm", "all") -notcontains $platform) {
+    throw "src/manifest platform must be x86, arm or all; got '$platform'."
+}
 $serverSource = Get-Content -LiteralPath $serverPath -Raw -Encoding UTF8
 Assert-Contains $serverSource "from version import APP_USER_AGENT" "src/app/server/server.py"
 Assert-Contains $serverSource "server_version = APP_USER_AGENT" "src/app/server/server.py"
@@ -290,6 +369,8 @@ try {
     if ($LASTEXITCODE -ge 8) {
         throw "Failed to stage release source; robocopy exit code $LASTEXITCODE."
     }
+    # Check the staged payload, not the source tree: only what is staged is packed.
+    Assert-StagedPlatformArchitectures $stageRoot $platform
 
     # Stamp the staged UI with a content-derived cache key. The authoritative
     # source retains a marker so a same-version rebuild cannot ship stale JS.
@@ -458,7 +539,7 @@ try {
     # The package must carry the identity the source declares.  Comparing against
     # $manifest instead of literals keeps src/manifest the single source of truth, so
     # an identity change is made in exactly one place and every tree is still pinned.
-    foreach ($identityKey in @("appname", "developer", "publisher", "maintainer", "distributor")) {
+    foreach ($identityKey in @("appname", "platform", "developer", "publisher", "maintainer", "distributor")) {
         if ((Get-ManifestValue $packagedManifest $identityKey) -ne (Get-ManifestValue $manifest $identityKey)) {
             throw "Packaged manifest '$identityKey' differs from src/manifest."
         }

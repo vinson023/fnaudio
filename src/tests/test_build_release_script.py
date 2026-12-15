@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import shutil
+import struct
 import subprocess
 import tempfile
 import unittest
@@ -752,7 +753,7 @@ $payload | ConvertTo-Json -Compress
         script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
 
         self.assertIn(
-            '@("appname", "developer", "publisher", "maintainer", "distributor")', script
+            '@("appname", "platform", "developer", "publisher", "maintainer", "distributor")', script
         )
         self.assertIn(
             "Get-ManifestValue $packagedManifest $identityKey", script
@@ -1050,6 +1051,154 @@ $payload | ConvertTo-Json -Compress
         self.assertIn("presence differs", rows["CRLF_UNSET"])
         self.assertTrue(rows["CRLF_VALUE_DRIFT"].startswith("THREW:"), rows["CRLF_VALUE_DRIFT"])
         self.assertIn("install_type differs", rows["CRLF_VALUE_DRIFT"])
+
+    def test_platform_all_requires_both_architectures_in_the_staged_payload(self):
+        """R649: platform=all over a single-architecture payload must fail the build.
+
+        fnOS hands a package to devices according to the manifest's platform.  The FPK
+        ships x86_64-only mpd and libraries, so platform=all would install on ARM and
+        then fail when mpd is executed there.  The guard reads the ELF header of every
+        staged file and compares the architecture set with what the declaration
+        promises.  The fixtures below are minimal 20-byte ELF identification headers
+        plus the non-ELF and empty-payload shapes staging really produces.
+        """
+        powershell = self._powershell()
+        if powershell is None:
+            self.skipTest("no PowerShell available to run the platform guard")
+        root = Path(__file__).resolve().parents[2]
+        script = (root / "tools" / "build_release.ps1").read_text(encoding="utf-8")
+        self.assertIn("function Get-ElfArchitecture", script)
+        self.assertIn("function Assert-StagedPlatformArchitectures", script)
+        self.assertIn("Assert-StagedPlatformArchitectures $stageRoot $platform", script)
+        self.assertIn('$platform = Get-ManifestValue $manifest "platform"', script)
+        self.assertLess(
+            script.index("Assert-StagedPlatformArchitectures $stageRoot $platform"),
+            script.index("& $FnpackPath build --directory $stageRoot"),
+            "the platform guard has to run before fnpack packs the staged tree",
+        )
+        start = script.index("function Get-ElfArchitecture(")
+        stop = script.index("function Get-GradleVersionCodePattern(")
+        helper = script[start:stop]
+        self.assertTrue(helper.strip().endswith("}"), "the platform guard slice lost its body")
+
+        def elf(machine, data_encoding=1):
+            ident = b"\x7fELF" + bytes([2, data_encoding, 1]) + b"\x00" * 9
+            order = "<" if data_encoding == 1 else ">"
+            # e_ident (16 bytes), e_type (2), then e_machine at offset 18.
+            return ident + b"\x00\x00" + struct.pack(order + "H", machine)
+
+        x86_64 = elf(0x3E)
+        aarch64 = elf(0xB7)
+        aarch64_be = elf(0xB7, data_encoding=2)
+        with tempfile.TemporaryDirectory() as workdir:
+            fixtures = {
+                "SINGLE_X86": {"app/target/bin/mpd": x86_64, "app/target/lib/libx.so": x86_64},
+                "SINGLE_ARM": {"app/target/bin/mpd": aarch64},
+                "BOTH": {"app/target/bin/mpd": x86_64, "app/target/lib/libx.so": aarch64},
+                "BOTH_BE_ARM": {"app/target/bin/mpd": x86_64, "app/target/lib/libx.so": aarch64_be},
+                "NO_ELF": {"readme.txt": b"no binaries here\n"},
+                "X86_32": {"app/target/bin/mpd": elf(0x03)},
+            }
+            for name, files in fixtures.items():
+                for relative, payload in files.items():
+                    target = Path(workdir) / name / relative
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    target.write_bytes(payload)
+
+            def quoted(name):
+                return str(Path(workdir) / name).replace("'", "''")
+
+            driver = (
+                "$ErrorActionPreference = 'Stop'\n"
+                "function Check-It([string]$label, [string]$root, [string]$platform) {\n"
+                "    try {\n"
+                "        Assert-StagedPlatformArchitectures $root $platform\n"
+                "        Write-Output ($label + '=OK')\n"
+                "    } catch {\n"
+                "        Write-Output ($label + '=THREW:' + $_.Exception.Message)\n"
+                "    }\n"
+                "}\n"
+                "Check-It 'SINGLE_X86' '%s' 'all'\n"
+                "Check-It 'SINGLE_ARM' '%s' 'all'\n"
+                "Check-It 'BOTH' '%s' 'all'\n"
+                "Check-It 'BOTH_BE_ARM' '%s' 'all'\n"
+                "Check-It 'NO_ELF' '%s' 'all'\n"
+                "Check-It 'X86_32' '%s' 'all'\n"
+                "Check-It 'X86_DECLARED' '%s' 'x86'\n"
+                "Check-It 'ARM_DECLARED' '%s' 'arm'\n"
+                "Check-It 'INVALID' '%s' 'amd64'\n"
+            ) % (
+                quoted("SINGLE_X86"), quoted("SINGLE_ARM"), quoted("BOTH"),
+                quoted("BOTH_BE_ARM"), quoted("NO_ELF"), quoted("X86_32"),
+                quoted("SINGLE_X86"), quoted("SINGLE_ARM"), quoted("SINGLE_X86"),
+            )
+            probe = Path(workdir) / "platform-driver.ps1"
+            probe.write_text(helper + driver, encoding="ascii", newline="\n")
+            completed = subprocess.run(
+                [powershell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(probe)],
+                capture_output=True,
+                text=True, errors="replace",
+            )
+        self.assertEqual(completed.returncode, 0,
+                         (completed.stdout or "") + (completed.stderr or ""))
+        labels = ("SINGLE_X86", "SINGLE_ARM", "BOTH", "BOTH_BE_ARM", "NO_ELF",
+                  "X86_32", "X86_DECLARED", "ARM_DECLARED", "INVALID")
+        rows = dict(
+            line.partition("=")[0::2][:2]
+            for line in completed.stdout.splitlines()
+            if line.partition("=")[0] in labels
+        )
+        self.assertEqual(len(rows), len(labels), completed.stdout)
+        # One architecture under platform=all is the mismatch this gate exists for.
+        self.assertTrue(rows["SINGLE_X86"].startswith("THREW:"), rows["SINGLE_X86"])
+        self.assertIn("only covers [x86_64]", rows["SINGLE_X86"])
+        self.assertIn("missing aarch64", rows["SINGLE_X86"])
+        self.assertTrue(rows["SINGLE_ARM"].startswith("THREW:"), rows["SINGLE_ARM"])
+        self.assertIn("only covers [aarch64]", rows["SINGLE_ARM"])
+        self.assertIn("missing x86_64", rows["SINGLE_ARM"])
+        self.assertTrue(rows["X86_32"].startswith("THREW:"), rows["X86_32"])
+        # A payload that really covers both survives, in either byte order, and a
+        # package with no binaries at all stays valid under platform=all.
+        self.assertEqual(rows["BOTH"], "OK")
+        self.assertEqual(rows["BOTH_BE_ARM"], "OK")
+        self.assertEqual(rows["NO_ELF"], "OK")
+        # A single-architecture declaration is trusted as-is; anything that is not
+        # one of the three values fnOS knows is rejected outright.
+        self.assertEqual(rows["X86_DECLARED"], "OK")
+        self.assertEqual(rows["ARM_DECLARED"], "OK")
+        self.assertTrue(rows["INVALID"].startswith("THREW:"), rows["INVALID"])
+        self.assertIn("platform must be x86, arm or all", rows["INVALID"])
+
+    def test_manifest_platform_declares_the_architecture_the_payload_ships(self):
+        """R649: src/manifest must not claim more architectures than target/ carries.
+
+        The shipped mpd and its libraries are x86_64 ELF only.  If a future release
+        bundles aarch64 binaries this assertion fails so the platform declaration is
+        revisited instead of drifting back to platform=all by habit.
+        """
+        root = Path(__file__).resolve().parents[2]
+        manifest = (root / "src" / "manifest").read_text(encoding="utf-8")
+        self.assertRegex(manifest, r"(?m)^platform=x86$")
+        self.assertNotRegex(manifest, r"(?m)^platform\s*=\s*all\s*$")
+        target = root / "src" / "app" / "target"
+        machines = set()
+        binaries = 0
+        for path in sorted(target.rglob("*")):
+            if not path.is_file():
+                continue
+            with path.open("rb") as handle:
+                header = handle.read(20)
+            if len(header) < 20 or header[:4] != b"\x7fELF":
+                continue
+            binaries += 1
+            order = "<" if header[5] == 1 else ">"
+            machines.add(struct.unpack(order + "H", header[18:20])[0])
+        self.assertGreater(binaries, 0, "src/app/target no longer ships ELF binaries")
+        self.assertEqual(
+            machines, {0x3E},
+            "the payload now carries other architectures; platform=x86 may no longer "
+            "describe it: %r" % (sorted(hex(m) for m in machines),),
+        )
 
 
 class GitProvenanceScopeTests(unittest.TestCase):
