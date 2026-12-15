@@ -124,4 +124,4 @@
 ## 明确不在本清单内
 
 - 之前评估的 P1/P2 项（`TRIM_TEMP_LOGFILE` 错误通道、JS SDK 0.7.0 与 `openAppAuth` 授权链路、旧文档镜像与 `FNOS_API_EVALUATION.md` 失实、`os_min_version`/`changelog`、`service_port` 向导变量、`feature.app`、路径/鉴权 FAQ 复核、token 传参等）不在本次整理范围。
-- 第 1 项已在 2026-12-15 按负责人「把第 1 项做完」指令实施（R654/R655）；第 2 项随后按「接着做第 2 项」实施代码与单测（R656），并按「升版本出包部署到 .141 做真机验证」以 0.2.190 / versionCode 448（提交 `3b9e00a1`，签名发布 FPK）部署 `.141` 完成真机回归（R658，结论见第 2 项；未打 tag/Release、MPD/USB DAC/AirPlay/卸载 purge 未验）；第 4 项仍待立项实施。0.2.189（R653）已出包、打 tag `v0.2.189` 并部署到 `.141`，其 FPK 产出时签名为规则生效前，且仍为 root 模式。0.2.190 是首个发布签名 FPK（`META-INF/` 完整、`signing_mode=release`）与首个包用户模式部署的版本，产物在 `artifacts/0.2.190/`。
+- 第 1 项已在 2026-12-15 按负责人「把第 1 项做完」指令实施（R654/R655）；第 2 项随后按「接着做第 2 项」实施代码与单测（R656），并按「升版本出包部署到 .141 做真机验证」以 0.2.190 / versionCode 448（提交 `3b9e00a1`，签名发布 FPK）部署 `.141` 完成真机回归（R658，结论见第 2 项；MPD/USB DAC/AirPlay/卸载 purge 未验；R660 已打注解标签 `v0.2.190`（指向 `3b9e00a1`）并创建 GitHub Release（Latest，三件套附件哈希与本地一致））；第 4 项仍待立项实施。0.2.189（R653）已出包、打 tag `v0.2.189` 并部署到 `.141`，其 FPK 产出时签名为规则生效前，且仍为 root 模式。0.2.190 是首个发布签名 FPK（`META-INF/` 完整、`signing_mode=release`）与首个包用户模式部署的版本，产物在 `artifacts/0.2.190/`。
