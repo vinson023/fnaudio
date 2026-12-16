@@ -1,10 +1,10 @@
 appname=fnaudio
-version=0.2.190
+version=0.2.191
 display_name=fnAudio
 desc=本地音乐播放器，支持高解析音乐库、歌词封面补全、USB DAC、DLNA 推送及 Android 锁屏控制。
 # Shown by App Center when updating (manifest field `changelog`): keep it short,
 # user-facing, and refresh it together with VERSION on every release.
-changelog=服务进程改以应用专用用户运行，提升系统安全性；安装包使用开发者证书签名。
+changelog=曲库扫描会统计并提示无法读取的歌曲文件，便于排查目录权限问题。
 # The packaged payload ships x86_64-only binaries (target/bin/mpd and its
 # libraries). platform=all would let fnOS offer this package to ARM devices,
 # where mpd cannot execute, so the manifest declares the architecture it runs on.
