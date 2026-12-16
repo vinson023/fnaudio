@@ -7,11 +7,12 @@
 
 ### D-071：0.2.191 发布与 `.141` 部署——不可读曲目提示真机验证
 
-- 状态：已出包并部署到 `.141`（fnOS 1.2.1202，2026-12-16，R662/R663；版本 0.2.191 / versionCode 449，提交 `0314420d`，已推送）；未打 tag/Release。
+- 状态：已出包并部署到 `.141`（fnOS 1.2.1202，2026-12-16，R662/R663；版本 0.2.191 / versionCode 449，提交 `0314420d`，已推送）；已打注解标签 `v0.2.191`（指向 `32e8992b`）并创建 GitHub Release（R664，2026-12-16，Latest）。
 - 产物（`artifacts/0.2.191/`，构建时工作区 clean，`git_provenance_status=clean`、`git_commit=0314420d`、369 文件）：FPK `fnaudio-0.2.191-fnpack.fpk` 5,521,194 B / `78FFFBA05AD200B2A2DA821C9E05B4613933A2E551DA8595941D9EA0F9C1EAEA`（`signing_mode=release`、`signature_status=signed`、`publishable=true`、证书 `4E08DCE6…5915AF`、资源戳 `0.2.191-0fc5a791b3ae`）；手机 APK `fnaudio-android-0.2.191-release.apk` 17,470,355 B / `DA3A7BCB3A6AE524E077CC7D66F51C5F4252E8D60FE56A42CC0DEB617F74409D`；电视 APK `fnaudio-android-tv-0.2.191-release.apk` 22,174,651 B / `D1E6EAFB63E21184341F3F21E5ADB5C52591DD6E9874F09F56A3B04887FCDA3D`；双 APK `apksigner verify` v1+v2 通过（证书 `df8831f8…327659`），badging 449 / 0.2.191（电视端 LAUNCHER + LEANBACK_LAUNCHER）。
 - 部署与验证：应用中心升级 `.141` 0.2.190→0.2.191 成功（`INSTALL_OK`；`install-trace/`、`deploy-verify/verify.json` 9/9 PASS：health 200、access 0.2.191、曲库 118 首、两条 `library_paths`、`unreadable_count=0`、`unreadable_paths=[]`、横幅存在且 `hidden/display:none`、专辑分组 5 行、UI 正常）；`server.py`/`mpd` 为 `fnaudio:fnaudio`，`service_port.json` 0644 fnaudio。
 - 真机探针：在 `/vol1/1000/music/_fnaudio_unreadable_probe/` 新建 root:root 000 的 MP3（TrimACL 无 allow ACE，`setpriv` 读报 Permission denied）→ 扫描 `unreadable_count=1`、`unreadable_paths` 含该文件，界面 `#libraryUnreadableBanner` 显示「1 首歌曲文件当前不可读，请确认应用中心『可访问文件』已授权音乐目录，并在文件管理器中修复文件权限后重新扫描」、设置「目录健康」显示「1 首歌曲不可读」；删除探针重扫后恢复 118 首 / 0 不可读 / 横幅隐藏。
 - 背景：`.141` 117 个文件 ACL 已由 R659 修复，故正常状态为 0 不可读。
+- 后续（R664，2026-12-16，负责人「建个 GitHub Release，带上 0.2.191 版本」）：创建并推送注解标签 `v0.2.191`（指向 `32e8992b`，版本提交 `0314420d` 之后的记录提交）；`gh release create v0.2.191 --verify-tag --target 32e8992b --title "fnAudio 0.2.191" --notes-file artifacts/0.2.191/RELEASE_NOTES.md --latest` 上传三件套：FPK 5,521,194 B `78fffba0…1eaEA`、手机 APK 17,470,355 B `da3a7bcb…74409d`、电视 APK 22,174,651 B `d1e6eafb…fcda3d`，GitHub 返回 digest 与本地 `sha256sum` 一致；`draft=false`、`prerelease=false`、Latest，Release `target_commitish` 已 PATCH 对齐 `32e8992b`。未改代码/版本/产物。
 
 ### D-070：曲库不可读曲目提示——扫描计数 + 状态字段 + 主界面横幅
 
