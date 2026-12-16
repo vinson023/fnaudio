@@ -1,0 +1,21 @@
+#!/bin/sh
+# fnAudio pre-push 守卫：推送前探测当前 HTTPS_PROXY 的端口是否还活着。
+# 端口失效时直接中止并提示改用 tools/git_push_checked.py（它会自动改直连）。
+# 代理可用时静默放行，不影响普通 git push。
+[ -n "$FNAUDIO_SKIP_PROXY_HOOK" ] && exit 0
+remote="$1"
+url="$2"
+case "$url" in
+    https://*) ;;
+    *) exit 0 ;;
+esac
+proxy="${HTTPS_PROXY:-${https_proxy:-${HTTP_PROXY:-${http_proxy:-}}}}"
+[ -z "$proxy" ] && exit 0
+
+code=$(curl -sS --connect-timeout 2 -m 6 -x "$proxy" -o /dev/null -w '%{http_code}' https://github.com 2>/dev/null)
+[ "$code" = "200" ] && exit 0
+
+echo "[pre-push] 检测到代理 $proxy 已失效（通常是过期端口）。" >&2
+echo "[pre-push] 请改用：python tools/git_push_checked.py push $remote <ref>" >&2
+echo "[pre-push] 或确认直连可用后：git -c http.proxy= push $remote <ref>" >&2
+exit 1
